@@ -37,6 +37,7 @@ import com.kinou.gameassist.ui.overlay.AutoMapRecorderOverlayView
 import com.kinou.gameassist.ui.overlay.CursorOverlayView
 import com.kinou.gameassist.ui.overlay.EdgeHandleOverlayView
 import com.kinou.gameassist.ui.overlay.HudEditorOverlayView
+import com.kinou.gameassist.ui.overlay.MantisMapperOverlayView
 import com.kinou.gameassist.util.InputDeviceCallbacks
 
 import kotlinx.coroutines.launch
@@ -120,6 +121,7 @@ class OverlayService : LifecycleService() {
     }
 
     private var editorView: HudEditorOverlayView? = null
+    private var mantisMapperView: MantisMapperOverlayView? = null
     private var autoMapRecorder: TouchEvdevRecorder? = null
     private var autoMapOverlayView: AutoMapRecorderOverlayView? = null
     private var autoMapStateJob: kotlinx.coroutines.Job? = null
@@ -763,39 +765,27 @@ class OverlayService : LifecycleService() {
         edgeHandleView = null
         safeRemoveView(editorView)
         editorView = null
+        closeMantisMapper()
         cancelAutoMapRecording()
         hideCursorOverlay()
 
         super.onDestroy()
     }
 
-    private var autoMapActiveLayer: RecordingLayer = RecordingLayer.ON_FOOT
-
     private fun openAutoMapPanel(
         profileName: String,
         packageName: String,
         startRecordingImmediately: Boolean
     ) {
-        if (autoMapOverlayView != null) return
-        updateScreenMetrics()
-        autoMapProfileName = profileName
-        autoMapPackageName = packageName
-        autoMapActiveLayer = RecordingLayer.ON_FOOT
+        openMantisMapper()
+    }
 
+    private fun openMantisMapper() {
+        val prof = currentProfile ?: return
+        if (mantisMapperView != null) return
+        updateScreenMetrics()
         engine.setInjectionSuspended(true)
         edgeHandleView?.visibility = View.GONE
-
-        val recorder = TouchEvdevRecorder(
-            context = this,
-            scope = lifecycleScope,
-            screenWidth = injector.screenWidth,
-            screenHeight = injector.screenHeight,
-            safeLeft = injector.safeLeftPx,
-            safeTop = injector.safeTopPx,
-            safeRight = injector.safeRightPx,
-            safeBottom = injector.safeBottomPx
-        )
-        autoMapRecorder = recorder
 
         val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -803,107 +793,118 @@ class OverlayService : LifecycleService() {
             @Suppress("DEPRECATION")
             WindowManager.LayoutParams.TYPE_PHONE
         }
+        val baseFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
             layoutFlag,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            baseFlags,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = 0
-            y = (16 * resources.displayMetrics.density).toInt()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            gravity = Gravity.TOP or Gravity.START
         }
 
-        val overlay = AutoMapRecorderOverlayView(
+        val view = MantisMapperOverlayView(
             context = this,
-            windowManager = windowManager,
-            params = params,
-            onArmSingleCapture = {
-                recorder.armSingleCapture()
-                hapticManager.playProfileSwitchHaptic()
+            initialProfile = prof,
+            safeLeft = injector.safeLeftPx,
+            safeTop = injector.safeTopPx,
+            safeRight = injector.safeRightPx,
+            safeBottom = injector.safeBottomPx,
+            onRunAiScan = { targetLayer, workingProfile ->
+                runInstantHudScanInMantis(targetLayer, workingProfile)
             },
-            onDisarmSingleCapture = {
-                recorder.disarmSingleCapture()
+            onSaveAndPlay = { updatedProfile ->
+                currentProfile = updatedProfile
+                engine.setProfile(updatedProfile)
+                updateLiveProfile(updatedProfile)
+                updateNotification()
+                closeMantisMapper()
+                lifecycleScope.launch { repository.saveProfileAsync(updatedProfile) }
+                android.widget.Toast.makeText(this, "✓ Profil disimpan & aktif!", android.widget.Toast.LENGTH_SHORT).show()
             },
-            onRemoveLastCapture = {
-                val removed = recorder.removeLastCaptured(autoMapActiveLayer)
-                val msg = if (removed) "Tombol terakhir (${autoMapActiveLayer.name}) dihapus" else "Belum ada tombol di layer ini"
-                android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
-            },
-            onSwitchLayer = { newLayer ->
-                autoMapActiveLayer = newLayer
-                recorder.switchLayer(newLayer)
-                mainHandler.postDelayed({
-                    if (autoMapRecorder === recorder) {
-                        captureCleanRecordingScreenshot(recorder, newLayer)
-                    }
-                }, 900L)
-            },
-            onInstantScan = { targetLayer ->
-                runInstantHudScan(targetLayer)
-            },
-            onFinish = {
-                finishAutoMapRecording()
-            },
-            onCancel = {
-                cancelAutoMapRecording()
-                android.widget.Toast.makeText(this, "Auto-Map dibatalkan", android.widget.Toast.LENGTH_SHORT).show()
+            onClose = {
+                closeMantisMapper()
             }
         )
-        params.width = overlay.pillWidth
-        params.height = overlay.pillHeightBar
 
         try {
-            windowManager.addView(overlay, params)
-            autoMapOverlayView = overlay
-        } catch (e: Exception) {
-            AppLog.w("Service", "AutoMap overlay failed: ${e.message}")
+            windowManager.addView(view, params)
+            mantisMapperView = view
+            view.requestFocus()
+        } catch (_: Exception) {
             edgeHandleView?.visibility = View.VISIBLE
             engine.setInjectionSuspended(false)
-            return
         }
-
-        recorder.startSingleCaptureSession(
-            exclusionProvider = {
-                autoMapOverlayView?.currentNormalizedRect(injector.screenWidth, injector.screenHeight)
-            },
-            onCaptured = { _, layerTotal ->
-                mainHandler.post {
-                    hapticManager.playProfileSwitchHaptic()
-                    android.widget.Toast.makeText(
-                        this@OverlayService,
-                        "✓ Tombol #$layerTotal (${autoMapActiveLayer.name}) direkam!",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-        )
-
-        autoMapStateJob = lifecycleScope.launch {
-            recorder.state.collect { st ->
-                autoMapOverlayView?.updateState(st)
-            }
-        }
-
-        // Capture initial ON_FOOT screenshot quietly in background
-        mainHandler.postDelayed({
-            if (autoMapRecorder === recorder) {
-                captureCleanRecordingScreenshot(recorder, RecordingLayer.ON_FOOT)
-            }
-        }, 2000L)
     }
 
-    private fun captureCleanRecordingScreenshot(recorder: TouchEvdevRecorder, layer: RecordingLayer) {
-        autoMapOverlayView?.visibility = View.INVISIBLE
+    private fun closeMantisMapper() {
+        engine.setInjectionSuspended(false)
+        safeRemoveView(mantisMapperView)
+        mantisMapperView = null
+        edgeHandleView?.visibility = View.VISIBLE
+    }
+
+    private fun runInstantHudScanInMantis(targetLayer: RecordingLayer, workingProfile: GameProfile) {
+        val mapper = mantisMapperView ?: return
+        mapper.visibility = View.INVISIBLE
+        updateScreenMetrics()
+
         mainHandler.postDelayed({
-            if (autoMapRecorder === recorder) {
-                recorder.captureScreenshot(layer)
-                mainHandler.postDelayed({
-                    autoMapOverlayView?.visibility = View.VISIBLE
-                }, 220L)
+            lifecycleScope.launch(Dispatchers.IO) {
+                val shotFile = TouchEvdevRecorder.captureCleanScreenshotFile(
+                    this@OverlayService,
+                    "mantis_ai_${targetLayer.name.lowercase()}.png"
+                )
+                val fgPkg = TouchEvdevRecorder.detectForegroundPackage()
+
+                if (shotFile == null) {
+                    withContext(Dispatchers.Main) {
+                        mantisMapperView?.visibility = View.VISIBLE
+                        android.widget.Toast.makeText(
+                            this@OverlayService,
+                            "Gagal screencap via Shizuku.",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    return@launch
+                }
+
+                val outcome = InstantHudScanner.scanScreenshot(
+                    context = this@OverlayService,
+                    screenshotFile = shotFile,
+                    targetLayer = targetLayer,
+                    screenW = injector.screenWidth,
+                    screenH = injector.screenHeight,
+                    safeLeft = injector.safeLeftPx,
+                    safeTop = injector.safeTopPx,
+                    safeRight = injector.safeRightPx,
+                    safeBottom = injector.safeBottomPx,
+                    gamePackage = fgPkg
+                )
+                val merged = InstantHudScanner.mergeDetectedLayerIntoProfile(
+                    existingProfile = workingProfile,
+                    detected = outcome.layout,
+                    detectedPackage = fgPkg
+                )
+
+                withContext(Dispatchers.Main) {
+                    mantisMapperView?.visibility = View.VISIBLE
+                    mantisMapperView?.replaceProfile(merged)
+                    val msg = if (outcome.aiError != null) {
+                        "⚠ ${outcome.aiError} (Pakai ${outcome.source})"
+                    } else {
+                        "⚡ ${outcome.source}: ${outcome.layout.buttons.size} tombol terdeteksi!"
+                    }
+                    android.widget.Toast.makeText(this@OverlayService, msg, android.widget.Toast.LENGTH_LONG).show()
+                }
             }
-        }, 160L)
+        }, 180L)
     }
 
     private fun runInstantHudScan(targetLayer: RecordingLayer) {
@@ -940,7 +941,7 @@ class OverlayService : LifecycleService() {
                     return@launch
                 }
 
-                val (detected, sourceLabel) = InstantHudScanner.scanScreenshot(
+                val outcome = InstantHudScanner.scanScreenshot(
                     context = this@OverlayService,
                     screenshotFile = shotFile,
                     targetLayer = targetLayer,
@@ -955,7 +956,7 @@ class OverlayService : LifecycleService() {
 
                 val merged = InstantHudScanner.mergeDetectedLayerIntoProfile(
                     existingProfile = currentProfile,
-                    detected = detected,
+                    detected = outcome.layout,
                     detectedPackage = fgPkg
                 )
                 repository.saveProfile(merged)
@@ -975,7 +976,7 @@ class OverlayService : LifecycleService() {
 
                     android.widget.Toast.makeText(
                         this@OverlayService,
-                        "⚡ Auto-Map ${targetLayer.name} ($sourceLabel): ${detected.buttons.size} tombol aktif!",
+                        "⚡ Auto-Map ${targetLayer.name} (${outcome.source}): ${outcome.layout.buttons.size} tombol aktif!",
                         android.widget.Toast.LENGTH_LONG
                     ).show()
 

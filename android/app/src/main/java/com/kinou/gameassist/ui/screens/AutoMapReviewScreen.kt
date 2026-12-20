@@ -71,6 +71,8 @@ fun AutoMapReviewScreen(
     var modelInput by remember { mutableStateOf(AiSettingsStore.getModel(context)) }
     var showApiKey by remember { mutableStateOf(false) }
     var isEditingApiKey by remember { mutableStateOf(AiSettingsStore.getApiKey(context).isBlank()) }
+    var isTestingApiKey by remember { mutableStateOf(false) }
+    var apiKeyTestStatus by remember { mutableStateOf<String?>(null) }
 
     var profileName by remember { mutableStateOf("Payback 3 (Auto-Map)") }
     var packageName by remember { mutableStateOf("net.apex_designs.pb3") }
@@ -193,17 +195,45 @@ fun AutoMapReviewScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            Button(
-                                onClick = {
-                                    AiSettingsStore.saveApiKey(context, apiKeyInput)
-                                    AiSettingsStore.saveModel(context, modelInput)
-                                    isEditingApiKey = false
-                                    Toast.makeText(context, "Gemini API Key tersimpan!", Toast.LENGTH_SHORT).show()
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Simpan API Key", color = Color.Black, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        isTestingApiKey = true
+                                        apiKeyTestStatus = null
+                                        scope.launch {
+                                            val res = InstantHudScanner.testApiKey(apiKeyInput, modelInput)
+                                            isTestingApiKey = false
+                                            apiKeyTestStatus = res.fold(
+                                                onSuccess = { "✓ $it" },
+                                                onFailure = { "Gagal: ${it.message}" }
+                                            )
+                                        }
+                                    },
+                                    enabled = !isTestingApiKey && apiKeyInput.isNotBlank(),
+                                    border = BorderStroke(1.dp, NeonCyan),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (isTestingApiKey) "Testing..." else "Test API Key", color = NeonCyan, fontSize = 12.sp)
+                                }
+                                Button(
+                                    onClick = {
+                                        AiSettingsStore.saveApiKey(context, apiKeyInput)
+                                        AiSettingsStore.saveModel(context, modelInput)
+                                        isEditingApiKey = false
+                                        Toast.makeText(context, "Gemini API Key tersimpan!", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NeonCyan),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Simpan", color = Color.Black, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (apiKeyTestStatus != null) {
+                                Text(
+                                    apiKeyTestStatus!!,
+                                    color = if (apiKeyTestStatus!!.startsWith("✓")) NeonGreen else NeonPink,
+                                    fontSize = 11.sp
+                                )
                             }
                         }
                     }
@@ -265,32 +295,42 @@ fun AutoMapReviewScreen(
 
                                 scope.launch {
                                     try {
+                                        val refForDims = footFile ?: driveFile
+                                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                        if (refForDims != null) BitmapFactory.decodeFile(refForDims.absolutePath, opts)
                                         val dm = context.resources.displayMetrics
-                                        val sw = maxOf(dm.widthPixels, dm.heightPixels)
-                                        val sh = minOf(dm.widthPixels, dm.heightPixels)
+                                        val sw = if (opts.outWidth > 0) opts.outWidth else maxOf(dm.widthPixels, dm.heightPixels)
+                                        val sh = if (opts.outHeight > 0) opts.outHeight else minOf(dm.widthPixels, dm.heightPixels)
 
                                         var merged: GameProfile? = null
-                                        val footFile = onFootGalleryFile
-                                        val driveFile = drivingGalleryFile
+                                        var lastOutcome: com.kinou.gameassist.automap.ScanOutcome? = null
 
                                         if (footFile != null) {
                                             galleryStatusText = "⏳ Memetakan HUD Jalan Kaki (On-Foot)..."
-                                            val (footLayout, _) = InstantHudScanner.scanScreenshot(
+                                            val outcome = InstantHudScanner.scanScreenshot(
                                                 context, footFile, RecordingLayer.ON_FOOT,
                                                 sw, sh, 0, 0, sw, sh, packageName.trim()
                                             )
+                                            lastOutcome = outcome
+                                            if (outcome.aiError != null) {
+                                                error("Gemini gagal: ${outcome.aiError}")
+                                            }
                                             merged = InstantHudScanner.mergeDetectedLayerIntoProfile(
-                                                merged, footLayout, packageName.trim(), profileName.trim()
+                                                merged, outcome.layout, packageName.trim(), profileName.trim()
                                             )
                                         }
                                         if (driveFile != null) {
                                             galleryStatusText = "⏳ Memetakan HUD Mobil (Driving + PWM)..."
-                                            val (driveLayout, _) = InstantHudScanner.scanScreenshot(
+                                            val outcome = InstantHudScanner.scanScreenshot(
                                                 context, driveFile, RecordingLayer.DRIVING,
                                                 sw, sh, 0, 0, sw, sh, packageName.trim()
                                             )
+                                            lastOutcome = outcome
+                                            if (outcome.aiError != null) {
+                                                error("Gemini gagal: ${outcome.aiError}")
+                                            }
                                             merged = InstantHudScanner.mergeDetectedLayerIntoProfile(
-                                                merged, driveLayout, packageName.trim(), profileName.trim()
+                                                merged, outcome.layout, packageName.trim(), profileName.trim()
                                             )
                                         }
 

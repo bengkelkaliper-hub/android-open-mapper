@@ -35,6 +35,62 @@ open class ShizukuTouchInjector {
     }
 
     private var downTime: Long = 0L
+    private var batchingMoves: Boolean = false
+    private var batchDirty: Boolean = false
+
+    open fun beginMoveBatch() {
+        lock.withLock {
+            batchingMoves = true
+            batchDirty = false
+        }
+    }
+
+    open fun flushMoveBatch() {
+        lock.withLock {
+            batchingMoves = false
+            if (batchDirty && pointerPool.getActiveCount() > 0) {
+                batchDirty = false
+                injectCurrentMoveLocked()
+            } else {
+                batchDirty = false
+            }
+        }
+    }
+
+    private fun flushBatchIfDirtyLocked() {
+        if (batchDirty && pointerPool.getActiveCount() > 0) {
+            batchDirty = false
+            injectCurrentMoveLocked()
+        } else {
+            batchDirty = false
+        }
+    }
+
+    private fun injectCurrentMoveLocked() {
+        val h = helper ?: return
+        val count = pointerPool.getActiveCount()
+        if (count <= 0) return
+        val eventTime = SystemClock.uptimeMillis()
+        pointerPool.populatePointerBuffers(-1)
+        val event = MotionEvent.obtain(
+            downTime,
+            eventTime,
+            MotionEvent.ACTION_MOVE,
+            count,
+            pointerPool.cachedProperties,
+            pointerPool.cachedCoords,
+            0, 0, 1.0f, 1.0f, 0, 0,
+            InputDevice.SOURCE_TOUCHSCREEN,
+            0
+        )
+        try {
+            h.injectInputEvent(event, 0)
+        } catch (e: Throwable) {
+            handleInjectionError(e)
+        } finally {
+            event.recycle()
+        }
+    }
 
     open fun connect(): Boolean {
         val binder = ShizukuManager.getInputBinder() ?: return false
@@ -72,6 +128,7 @@ open class ShizukuTouchInjector {
 
     open fun touchDown(pointerId: Int, x: Float, y: Float, pressure: Float? = null) {
         lock.withLock {
+            flushBatchIfDirtyLocked()
             val h = helper ?: return
 
             val clampedX = x.coerceIn(0f, screenWidth.toFloat())
@@ -123,11 +180,26 @@ open class ShizukuTouchInjector {
 
     open fun touchMove(pointerId: Int, x: Float, y: Float, pressure: Float? = null) {
         lock.withLock {
-            val h = helper ?: return
+            if (!batchingMoves && helper == null) return
             if (!pointerPool.contains(pointerId)) return
 
             val clampedX = x.coerceIn(0f, screenWidth.toFloat())
             val clampedY = y.coerceIn(0f, screenHeight.toFloat())
+
+            if (batchingMoves) {
+                val prev = pointerPool.get(pointerId)
+                if (prev != null &&
+                    kotlin.math.abs(clampedX - prev.x) < 0.25f &&
+                    kotlin.math.abs(clampedY - prev.y) < 0.25f
+                ) {
+                    return
+                }
+                pointerPool.addOrUpdate(pointerId, clampedX, clampedY, pressure)
+                batchDirty = true
+                return
+            }
+
+            val h = helper ?: return
             val eventTime = SystemClock.uptimeMillis()
 
             pointerPool.addOrUpdate(pointerId, clampedX, clampedY, pressure)
@@ -168,6 +240,7 @@ open class ShizukuTouchInjector {
      */
     open fun cancelTouch(pointerId: Int, x: Float? = null, y: Float? = null) {
         lock.withLock {
+            flushBatchIfDirtyLocked()
             val h = helper ?: return
             if (!pointerPool.contains(pointerId)) return
 
@@ -217,6 +290,7 @@ open class ShizukuTouchInjector {
 
     open fun touchUp(pointerId: Int, x: Float? = null, y: Float? = null) {
         lock.withLock {
+            flushBatchIfDirtyLocked()
             val h = helper ?: return
             if (!pointerPool.contains(pointerId)) return
 
@@ -268,6 +342,7 @@ open class ShizukuTouchInjector {
 
     open fun releaseAll() {
         lock.withLock {
+            batchDirty = false
             val h = helper ?: return
             if (pointerPool.getActiveCount() == 0) return
 
@@ -314,6 +389,7 @@ open class ShizukuTouchInjector {
         downPressure: Float? = null
     ) {
         lock.withLock {
+            flushBatchIfDirtyLocked()
             val h = helper ?: return
             val eventTime = SystemClock.uptimeMillis()
 

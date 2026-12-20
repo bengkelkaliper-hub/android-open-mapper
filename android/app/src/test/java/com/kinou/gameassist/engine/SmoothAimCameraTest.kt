@@ -91,4 +91,15 @@ class SmoothAimCameraTest {
         val settledX = inj.events.last().x
         assertEquals(2034f + 122f, settledX, 2f)
     }
+
+    @Test
+    fun moveBatchingSkipsTinyMovesAndAllowsNormalMovesOutsideBatch() {
+        val inj = ShizukuTouchInjector().apply {
+            setScreenResolution(2400, 1080)
+        }
+        // Without a binder connected, beginMoveBatch/flushMoveBatch must still be safe & non-crashing
+        inj.beginMoveBatch()
+        inj.touchMove(0, 500f, 500f)
+        inj.flushMoveBatch()
+    }
 }

@@ -577,42 +577,47 @@ class GamepadEngine(
                             suspendPrepared = false
                             cursorPrepared = false
                             val isAds = ltPressed || buttonProcessor.isAdsActive()
-                            if (buttonProcessor.hasAimButtons()) {
-                                // MOBA profile: the right stick only drives the aim joystick of the game
-                                // (the camera would press the fire zone). The left stick still walks.
-                                cameraProcessor.release()
-                                dropGyro()
-                                movementProcessor.process(lx, ly, false, isFiring = isFiring)
-                                buttonProcessor.processAimJoystick(rx, ry)
-                            } else {
-                                val camCfg = cameraProcessor.config
-                                val isAimingOrCamera = isAds || isFiring || rightStickAims(rx, ry, camCfg)
-                                movementProcessor.process(lx, ly, isAimingOrCamera, isFiring = isFiring)
-                                var gyroDx = 0f
-                                var gyroDy = 0f
-                                if (camCfg.gyroApplies) {
-                                    gyroSource.ensureStarted()
-                                    gyroSource.consumeDelta(gyroDelta)
-                                    val yaw = gyroDelta[0]
-                                    val pitch = gyroDelta[1]
-                                    val held = camCfg.gyroActivation == GyroActivation.ALWAYS || ltPressed || "BUTTON_L2" in pressedRawButtons
-                                    if (held) {
-                                        val sign = { invert: Boolean -> if (invert) -1f else 1f }
-                                        val rawDx = -GyroSource.radiansToPixels(yaw, injector.screenWidth.toFloat(), camCfg.gyroSensitivity) * sign(camCfg.invertX)
-                                        val rawDy = -GyroSource.radiansToPixels(pitch, injector.screenWidth.toFloat(), camCfg.gyroSensitivity) * sign(camCfg.invertY)
-                                        gyroSmoothX = GyroSource.smooth(gyroSmoothX, rawDx, camCfg.gyroSmoothing)
-                                        gyroSmoothY = GyroSource.smooth(gyroSmoothY, rawDy, camCfg.gyroSmoothing)
-                                        gyroDx = gyroSmoothX
-                                        gyroDy = gyroSmoothY
-                                    } else {
-                                        gyroSmoothX = 0f
-                                        gyroSmoothY = 0f
-                                    }
-                                } else {
-                                    if (gyroSource.running) gyroSource.stop()
+                            injector.beginMoveBatch()
+                            try {
+                                if (buttonProcessor.hasAimButtons()) {
+                                    // MOBA profile: the right stick only drives the aim joystick of the game
+                                    // (the camera would press the fire zone). The left stick still walks.
+                                    cameraProcessor.release()
                                     dropGyro()
+                                    movementProcessor.process(lx, ly, false, isFiring = isFiring)
+                                    buttonProcessor.processAimJoystick(rx, ry)
+                                } else {
+                                    val camCfg = cameraProcessor.config
+                                    val isAimingOrCamera = isAds || isFiring || rightStickAims(rx, ry, camCfg)
+                                    movementProcessor.process(lx, ly, isAimingOrCamera, isFiring = isFiring)
+                                    var gyroDx = 0f
+                                    var gyroDy = 0f
+                                    if (camCfg.gyroApplies) {
+                                        gyroSource.ensureStarted()
+                                        gyroSource.consumeDelta(gyroDelta)
+                                        val yaw = gyroDelta[0]
+                                        val pitch = gyroDelta[1]
+                                        val held = camCfg.gyroActivation == GyroActivation.ALWAYS || ltPressed || "BUTTON_L2" in pressedRawButtons
+                                        if (held) {
+                                            val sign = { invert: Boolean -> if (invert) -1f else 1f }
+                                            val rawDx = -GyroSource.radiansToPixels(yaw, injector.screenWidth.toFloat(), camCfg.gyroSensitivity) * sign(camCfg.invertX)
+                                            val rawDy = -GyroSource.radiansToPixels(pitch, injector.screenWidth.toFloat(), camCfg.gyroSensitivity) * sign(camCfg.invertY)
+                                            gyroSmoothX = GyroSource.smooth(gyroSmoothX, rawDx, camCfg.gyroSmoothing)
+                                            gyroSmoothY = GyroSource.smooth(gyroSmoothY, rawDy, camCfg.gyroSmoothing)
+                                            gyroDx = gyroSmoothX
+                                            gyroDy = gyroSmoothY
+                                        } else {
+                                            gyroSmoothX = 0f
+                                            gyroSmoothY = 0f
+                                        }
+                                    } else {
+                                        if (gyroSource.running) gyroSource.stop()
+                                        dropGyro()
+                                    }
+                                    cameraProcessor.process(rx, ry, isAiming = isAds, isFiring = isFiring, gyroDx = gyroDx, gyroDy = gyroDy)
                                 }
-                                cameraProcessor.process(rx, ry, isAiming = isAds, isFiring = isFiring, gyroDx = gyroDx, gyroDy = gyroDy)
+                            } finally {
+                                injector.flushMoveBatch()
                             }
                         }
 

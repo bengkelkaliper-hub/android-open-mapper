@@ -565,19 +565,20 @@ class ProfileRepository internal constructor(context: Context) {
             radius = 0.13f,
             deadzone = 0.10f,
             sprintThreshold = 0.85f,
+            raaKeepAlive = false,
             anchor = "BOTTOM_LEFT"
         )
         val onFootCamera = CameraConfig(
             enabled = true,
             mode = CameraMode.AIM,
-            rectX1 = 0.48f,
-            rectY1 = 0.14f,
-            rectX2 = 0.96f,
-            rectY2 = 0.86f,
-            sensitivityX = 0.85f,
-            sensitivityY = 0.65f,
+            rectX1 = 0.56f,
+            rectY1 = 0.22f,
+            rectX2 = 0.80f,
+            rectY2 = 0.62f,
+            sensitivityX = 0.90f,
+            sensitivityY = 0.70f,
             deadzone = 0.08f,
-            smoothing = 0.55f,
+            smoothing = 0.18f,
             responseCurve = ResponseCurve.DYNAMIC
         )
         val onFootButtons = mutableListOf(
@@ -593,6 +594,7 @@ class ProfileRepository internal constructor(context: Context) {
             centerY = -0.22f,
             radius = 0.13f,
             deadzone = 0.10f,
+            raaKeepAlive = false,
             anchor = "BOTTOM_LEFT",
             pwmSteeringEnabled = true,
             pwmLeftX = 0.18f,

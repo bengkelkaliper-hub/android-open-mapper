@@ -203,7 +203,7 @@ object PlayToLearnAnalyzer {
         var joystickConfig = if (joystickStrokes.isNotEmpty()) {
             buildJoystickConfig(joystickStrokes, w, h, aspect, safeLeft, safeTop, safeRight, safeBottom)
         } else {
-            JoystickConfig(enabled = !isDriving, centerX = 0.34f, centerY = -0.26f, radius = 0.13f, anchor = "BOTTOM_LEFT")
+            JoystickConfig(enabled = !isDriving, centerX = 0.34f, centerY = -0.26f, radius = 0.13f, raaKeepAlive = false, anchor = "BOTTOM_LEFT")
         }
 
         val remainingTaps = tapStrokes.toMutableList()
@@ -242,13 +242,13 @@ object PlayToLearnAnalyzer {
             CameraConfig(
                 enabled = true,
                 mode = CameraMode.AIM,
-                rectX1 = 0.48f,
-                rectY1 = 0.14f,
-                rectX2 = 0.96f,
-                rectY2 = 0.86f,
-                sensitivityX = 0.85f,
-                sensitivityY = 0.65f,
-                smoothing = 0.55f
+                rectX1 = 0.56f,
+                rectY1 = 0.22f,
+                rectX2 = 0.80f,
+                rectY2 = 0.62f,
+                sensitivityX = 0.90f,
+                sensitivityY = 0.70f,
+                smoothing = 0.18f
             )
         } else {
             CameraConfig(enabled = false)

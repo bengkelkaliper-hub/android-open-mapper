@@ -38,6 +38,7 @@ class CameraProcessor(
     @Volatile private var prevSmoothDx = 0.0f
     @Volatile private var prevSmoothDy = 0.0f
     @Volatile private var aimRecenterGapFrames = 0
+    @Volatile private var lastAimNanos = 0L
 
     /** [gyroDx]/[gyroDy] are extra pixels of camera movement from the controller gyro this frame. */
     fun process(
@@ -203,8 +204,8 @@ class CameraProcessor(
 
     /**
      * Mantis Gamepad Pro / GameSir / ShootingPlus V3 style smooth camera aiming:
-     * calmer base step, progressive curve without sudden flick spikes, silky EMA smoothing,
-     * per-frame speed cap, and clean single-pointer lift-gap-recenter (no dual-pointer handoff).
+     * frame-rate independent dt physics, crisp human-thumb velocity curve, light EMA filter
+     * (no sluggish swimming), per-frame velocity cap, and compact safe-circle recenter.
      */
     private fun processSmoothAim(
         rx: Float, ry: Float, cfg: CameraConfig,
@@ -219,15 +220,20 @@ class CameraProcessor(
         val y2 = cfg.rectY2 * screenH
         val origX = (x1 + x2) / 2.0f
         val origY = (y1 + y2) / 2.0f
+        val limitRadius = minOf((x2 - x1) * 0.45f, (y2 - y1) * 0.45f).coerceAtLeast(screenH * 0.10f)
 
         val mag = hypot(rx, ry)
         val innerDeadzone = cfg.deadzone
         val outerDeadzone = cfg.outerDeadzone.coerceIn(innerDeadzone + 0.05f, 1.0f)
 
-        val baseStep = screenW * 0.0022f
+        val nowNanos = System.nanoTime()
+        val dtSec = if (lastAimNanos == 0L) (1f / 120f) else ((nowNanos - lastAimNanos) / 1_000_000_000f).coerceIn(0.002f, 0.033f)
+        lastAimNanos = nowNanos
+
+        val basePxPerSec = screenW * 0.34f
         val isRecoilActive = cfg.antiRecoilEnabled && isFiring && (!cfg.antiRecoilAdsOnly || isAiming)
         val recoilDy = if (isRecoilActive) {
-            cfg.antiRecoilSpeed.coerceIn(0.0f, 20.0f) * (baseStep * 0.025f)
+            cfg.antiRecoilSpeed.coerceIn(0.0f, 20.0f) * (screenW * 0.00014f)
         } else {
             0.0f
         }
@@ -245,19 +251,19 @@ class CameraProcessor(
                 val dirX = if (cfg.invertX) -rawDirX else rawDirX
                 val dirY = if (cfg.invertY) -rawDirY else rawDirY
 
-                val curved = 0.20f * normMag + 0.80f * normMag.pow(2.1f)
-                targetDx += dirX * curved * cfg.sensitivityX * adsFactor * baseStep
-                targetDy += dirY * curved * cfg.sensitivityY * adsFactor * baseStep
+                val curved = 0.15f * normMag + 0.85f * normMag.pow(1.8f)
+                targetDx += dirX * curved * cfg.sensitivityX * adsFactor * basePxPerSec * dtSec
+                targetDy += dirY * curved * cfg.sensitivityY * adsFactor * basePxPerSec * dtSec
             }
 
-            val effectiveSmoothing = cfg.smoothing.coerceIn(0.45f, 0.85f)
+            val effectiveSmoothing = cfg.smoothing.coerceIn(0.05f, 0.55f)
             val alpha = 1.0f - effectiveSmoothing
             var smoothDx = alpha * targetDx + (1.0f - alpha) * prevSmoothDx
             var smoothDy = alpha * targetDy + (1.0f - alpha) * prevSmoothDy
             prevSmoothDx = smoothDx
             prevSmoothDy = smoothDy
 
-            val maxCap = minOf(cfg.maxStepPixels.coerceAtLeast(4f), screenW * 0.012f)
+            val maxCap = minOf(cfg.maxStepPixels.coerceAtLeast(6f), screenW * 0.015f)
             val stepMag = hypot(smoothDx, smoothDy)
             if (stepMag > maxCap) {
                 val scale = maxCap / stepMag
@@ -282,13 +288,15 @@ class CameraProcessor(
                 currentX += smoothDx
                 currentY += smoothDy
 
-                val marginX = (x2 - x1) * 0.10f
-                val marginY = (y2 - y1) * 0.10f
-                val hitBorder = (currentX <= x1 + marginX || currentX >= x2 - marginX ||
-                                 currentY <= y1 + marginY || currentY >= y2 - marginY)
+                val distFromOrig = hypot(currentX - origX, currentY - origY)
+                val hitBorder = distFromOrig >= limitRadius ||
+                                currentX <= x1 || currentX >= x2 ||
+                                currentY <= y1 || currentY >= y2
                 if (hitBorder) {
                     injector.touchUp(activePointerId, currentX, currentY)
                     isActive = false
+                    prevSmoothDx = 0.0f
+                    prevSmoothDy = 0.0f
                     aimRecenterGapFrames = 1
                 } else {
                     injector.touchMove(activePointerId, currentX, currentY)
@@ -298,6 +306,7 @@ class CameraProcessor(
             prevSmoothDx = 0.0f
             prevSmoothDy = 0.0f
             aimRecenterGapFrames = 0
+            lastAimNanos = 0L
             if (isActive) {
                 release()
             }
@@ -354,6 +363,7 @@ class CameraProcessor(
     fun release() {
         synchronized(this) {
             aimRecenterGapFrames = 0
+            lastAimNanos = 0L
             if (isActive) {
                 injector.touchUp(activePointerId, currentX, currentY)
                 isActive = false

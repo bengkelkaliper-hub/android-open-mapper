@@ -31,12 +31,12 @@ class InstantHudScannerTest {
             ```json
             {
               "hud_mode": "on_foot",
-              "joystick": {"enabled": true, "x": 180, "y": 750, "radius": 130},
+              "joystick": {"enabled": true, "box_2d": [600, 110, 840, 290]},
               "pwm_steering": {"enabled": false},
-              "camera_zone": {"enabled": true, "x1": 480, "y1": 140, "x2": 960, "y2": 860},
+              "camera_zone": {"enabled": true, "x1": 560, "y1": 220, "x2": 800, "y2": 620},
               "buttons": [
-                {"x": 850, "y": 720, "radius": 55, "label": "Fire", "gamepad_button": "BUTTON_R2", "role": "fire", "mode": "HOLD", "is_vehicle_toggle": false},
-                {"x": 780, "y": 240, "radius": 45, "label": "Enter Car", "gamepad_button": "BUTTON_Y", "role": "normal", "mode": "TAP", "is_vehicle_toggle": true},
+                {"box_2d": [650, 800, 790, 900], "label": "Fire", "gamepad_button": "BUTTON_R2", "role": "fire", "mode": "HOLD", "is_vehicle_toggle": false},
+                {"box_2d": [190, 730, 290, 830], "label": "Enter Car", "gamepad_button": "BUTTON_Y", "role": "normal", "mode": "TAP", "is_vehicle_toggle": true},
                 {"x": 820, "y": 160, "radius": 42, "label": "Next Weapon", "gamepad_button": "BUTTON_L1", "role": "normal", "mode": "TAP", "is_vehicle_toggle": false, "swipe_end_x": 920, "swipe_end_y": 160}
               ]
             }
@@ -48,8 +48,13 @@ class InstantHudScannerTest {
             2712, 1220, 117, 0, 2712, 1220
         )
         assertTrue(onFoot.joystick.enabled)
+        assertEquals(0.20f, onFoot.joystick.centerX, 0.01f)
+        assertEquals(0.72f, onFoot.joystick.centerY, 0.01f)
         assertTrue(onFoot.camera.enabled)
         assertEquals(3, onFoot.buttons.size)
+        assertEquals(0.85f, onFoot.buttons[0].x, 0.01f)
+        assertEquals(0.72f, onFoot.buttons[0].y, 0.01f)
+        assertEquals(null, onFoot.buttons[0].anchor)
         assertEquals(ButtonRole.FIRE, onFoot.buttons[0].role)
         assertEquals("driving", onFoot.buttons[1].switchToLayerId)
         assertNotNull(onFoot.buttons[2].swipeEndX)
@@ -58,12 +63,12 @@ class InstantHudScannerTest {
             {
               "hud_mode": "driving",
               "joystick": {"enabled": false},
-              "pwm_steering": {"enabled": true, "left_x": 120, "left_y": 780, "right_x": 260, "right_y": 780},
+              "pwm_steering": {"enabled": true, "left_box_2d": [700, 80, 860, 180], "right_box_2d": [700, 200, 860, 300]},
               "camera_zone": {"enabled": false},
               "buttons": [
-                {"x": 880, "y": 780, "radius": 55, "label": "Gas", "gamepad_button": "BUTTON_R2", "role": "normal", "mode": "HOLD", "is_vehicle_toggle": false},
-                {"x": 740, "y": 780, "radius": 50, "label": "Brake", "gamepad_button": "BUTTON_L2", "role": "normal", "mode": "HOLD", "is_vehicle_toggle": false},
-                {"x": 780, "y": 240, "radius": 45, "label": "Exit Car", "gamepad_button": "BUTTON_Y", "role": "normal", "mode": "TAP", "is_vehicle_toggle": true}
+                {"box_2d": [700, 820, 860, 940], "label": "Gas", "gamepad_button": "BUTTON_R2", "role": "normal", "mode": "HOLD", "is_vehicle_toggle": false},
+                {"box_2d": [700, 680, 860, 800], "label": "Brake", "gamepad_button": "BUTTON_L2", "role": "normal", "mode": "HOLD", "is_vehicle_toggle": false},
+                {"box_2d": [190, 730, 290, 830], "label": "Exit Car", "gamepad_button": "BUTTON_Y", "role": "normal", "mode": "TAP", "is_vehicle_toggle": true}
               ]
             }
         """.trimIndent()
