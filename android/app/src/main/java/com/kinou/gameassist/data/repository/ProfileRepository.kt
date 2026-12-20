@@ -66,16 +66,41 @@ class ProfileRepository internal constructor(context: Context) {
             if (p.packageName.isBlank()) p.packageName = "com.game.app"
 
             // Sanitize Joystick
-            val joy = p.joystick
-            if (!joy.centerX.isFinite()) joy.centerX = 0.18f else joy.centerX = joy.centerX.coerceIn(-0.5f, 1.5f)
-            if (!joy.centerY.isFinite()) joy.centerY = 0.72f else joy.centerY = joy.centerY.coerceIn(-0.5f, 1.5f)
+            sanitizeJoystick(p.joystick)
+
+            // Sanitize Camera
+            sanitizeCamera(p.camera)
+
+            // Sanitize Buttons
+            if (p.buttons.size > 50) {
+                p.buttons = p.buttons.take(50).toMutableList()
+            }
+            sanitizeButtons(p.buttons)
+
+            // Sanitize Layers
+            for (layer in p.layers) {
+                sanitizeJoystick(layer.joystick)
+                sanitizeCamera(layer.camera)
+                if (layer.buttons.size > 50) {
+                    layer.buttons = layer.buttons.take(50).toMutableList()
+                }
+                sanitizeButtons(layer.buttons)
+            }
+            return true
+        }
+
+        private fun sanitizeJoystick(joy: JoystickConfig) {
+            val minCoord = if (joy.anchor.isNullOrBlank()) -0.5f else -2.5f
+            val maxCoord = if (joy.anchor.isNullOrBlank()) 1.5f else 2.5f
+            if (!joy.centerX.isFinite()) joy.centerX = 0.18f else joy.centerX = joy.centerX.coerceIn(minCoord, maxCoord)
+            if (!joy.centerY.isFinite()) joy.centerY = 0.72f else joy.centerY = joy.centerY.coerceIn(minCoord, maxCoord)
             if (!joy.radius.isFinite() || joy.radius <= 0f) joy.radius = 0.13f else joy.radius = joy.radius.coerceIn(0.01f, 1.0f)
             if (!joy.deadzone.isFinite() || joy.deadzone < 0f) joy.deadzone = 0.10f else joy.deadzone = joy.deadzone.coerceIn(0.0f, DeadzoneLimits.MAX)
             if (!joy.outerDeadzone.isFinite() || joy.outerDeadzone <= 0f) joy.outerDeadzone = 0.95f else joy.outerDeadzone = joy.outerDeadzone.coerceIn(0.5f, 1.0f)
             if (!joy.sprintThreshold.isFinite()) joy.sprintThreshold = 0.82f else joy.sprintThreshold = joy.sprintThreshold.coerceIn(0.2f, 1.0f)
+        }
 
-            // Sanitize Camera
-            val cam = p.camera
+        private fun sanitizeCamera(cam: CameraConfig) {
             if (!cam.rectX1.isFinite()) cam.rectX1 = 0.48f else cam.rectX1 = cam.rectX1.coerceIn(-0.5f, 1.5f)
             if (!cam.rectY1.isFinite()) cam.rectY1 = 0.12f else cam.rectY1 = cam.rectY1.coerceIn(-0.5f, 1.5f)
             if (!cam.rectX2.isFinite()) cam.rectX2 = 0.98f else cam.rectX2 = cam.rectX2.coerceIn(-0.5f, 1.5f)
@@ -89,24 +114,21 @@ class ProfileRepository internal constructor(context: Context) {
             if (!cam.flickThreshold.isFinite()) cam.flickThreshold = 0.80f else cam.flickThreshold = cam.flickThreshold.coerceIn(0.5f, 1.0f)
             if (!cam.adsSensitivityMultiplier.isFinite()) cam.adsSensitivityMultiplier = 0.70f else cam.adsSensitivityMultiplier = cam.adsSensitivityMultiplier.coerceIn(0.1f, 3.0f)
             if (!cam.maxStepPixels.isFinite() || cam.maxStepPixels <= 0f) cam.maxStepPixels = 55.0f else cam.maxStepPixels = cam.maxStepPixels.coerceIn(1.0f, 150.0f)
-            // Same range as the Joystick radius slider
             if (!cam.joystickRadius.isFinite() || cam.joystickRadius <= 0f) cam.joystickRadius = 0.12f else cam.joystickRadius = cam.joystickRadius.coerceIn(0.04f, 0.30f)
-            // Gyro: same bounds as the sliders, so an imported profile can't bypass them
             if (!cam.gyroSensitivity.isFinite() || cam.gyroSensitivity <= 0f) cam.gyroSensitivity = 1.0f else cam.gyroSensitivity = cam.gyroSensitivity.coerceIn(0.2f, 5.0f)
             if (!cam.gyroSmoothing.isFinite()) cam.gyroSmoothing = 0.3f else cam.gyroSmoothing = cam.gyroSmoothing.coerceIn(0.0f, 0.9f)
+        }
 
-            // Sanitize Buttons
-            if (p.buttons.size > 50) {
-                p.buttons = p.buttons.take(50).toMutableList()
-            }
-            for (btn in p.buttons) {
-                if (!btn.x.isFinite()) btn.x = 0.5f else btn.x = btn.x.coerceIn(-0.5f, 1.5f)
-                if (!btn.y.isFinite()) btn.y = 0.5f else btn.y = btn.y.coerceIn(-0.5f, 1.5f)
+        private fun sanitizeButtons(buttons: MutableList<ButtonConfig>) {
+            for (btn in buttons) {
+                val minCoord = if (btn.anchor.isNullOrBlank()) -0.5f else -2.5f
+                val maxCoord = if (btn.anchor.isNullOrBlank()) 1.5f else 2.5f
+                if (!btn.x.isFinite()) btn.x = 0.5f else btn.x = btn.x.coerceIn(minCoord, maxCoord)
+                if (!btn.y.isFinite()) btn.y = 0.5f else btn.y = btn.y.coerceIn(minCoord, maxCoord)
                 if (!btn.radius.isFinite() || btn.radius <= 0f) btn.radius = 0.045f else btn.radius = btn.radius.coerceIn(0.01f, 0.5f)
                 if (btn.label.length > 100) btn.label = btn.label.take(100)
                 if (btn.gamepadButton.length > 50) btn.gamepadButton = btn.gamepadButton.take(50)
             }
-            return true
         }
     }
 
@@ -342,19 +364,25 @@ class ProfileRepository internal constructor(context: Context) {
     }
 
     private fun ensureRolesMigrated(p: GameProfile) {
-        for (btn in p.buttons) {
-            @Suppress("SENSELESS_COMPARISON")
-            if ((btn.role as ButtonRole?) == null) {
-                btn.role = when {
-                    btn.id.contains("fire", ignoreCase = true) || btn.label.contains("tir", ignoreCase = true) || btn.label.contains("fire", ignoreCase = true) || btn.gamepadButton.equals("BUTTON_R2", ignoreCase = true) || btn.gamepadButton.equals("TRIGGER_R2", ignoreCase = true) -> ButtonRole.FIRE
-                    btn.id.contains("reload", ignoreCase = true) || btn.label.contains("recharg", ignoreCase = true) || btn.label.contains("reload", ignoreCase = true) -> ButtonRole.RELOAD
-                    btn.id.contains("ads", ignoreCase = true) || btn.label.contains("visée", ignoreCase = true) || btn.label.contains("visee", ignoreCase = true) || btn.gamepadButton.equals("BUTTON_L2", ignoreCase = true) || btn.gamepadButton.equals("TRIGGER_L2", ignoreCase = true) -> ButtonRole.ADS
-                    else -> ButtonRole.NORMAL
+        val allLists = mutableListOf(p.buttons)
+        for (layer in p.layers) {
+            allLists.add(layer.buttons)
+        }
+        for (list in allLists) {
+            for (btn in list) {
+                @Suppress("SENSELESS_COMPARISON")
+                if ((btn.role as ButtonRole?) == null) {
+                    btn.role = when {
+                        btn.id.contains("fire", ignoreCase = true) || btn.label.contains("tir", ignoreCase = true) || btn.label.contains("fire", ignoreCase = true) || btn.gamepadButton.equals("BUTTON_R2", ignoreCase = true) || btn.gamepadButton.equals("TRIGGER_R2", ignoreCase = true) -> ButtonRole.FIRE
+                        btn.id.contains("reload", ignoreCase = true) || btn.label.contains("recharg", ignoreCase = true) || btn.label.contains("reload", ignoreCase = true) -> ButtonRole.RELOAD
+                        btn.id.contains("ads", ignoreCase = true) || btn.label.contains("visée", ignoreCase = true) || btn.label.contains("visee", ignoreCase = true) || btn.gamepadButton.equals("BUTTON_L2", ignoreCase = true) || btn.gamepadButton.equals("TRIGGER_L2", ignoreCase = true) -> ButtonRole.ADS
+                        else -> ButtonRole.NORMAL
+                    }
                 }
-            }
-            @Suppress("SENSELESS_COMPARISON")
-            if ((btn.mode as ButtonMode?) == null) {
-                btn.mode = ButtonMode.HOLD
+                @Suppress("SENSELESS_COMPARISON")
+                if ((btn.mode as ButtonMode?) == null) {
+                    btn.mode = ButtonMode.HOLD
+                }
             }
         }
     }
@@ -527,5 +555,72 @@ class ProfileRepository internal constructor(context: Context) {
         )
         saveProfile(newProf)
         return newProf
+    }
+
+    fun createPayback3PresetProfile(): GameProfile {
+        val onFootJoystick = JoystickConfig(
+            enabled = true,
+            centerX = 0.36f,
+            centerY = -0.26f,
+            radius = 0.13f,
+            deadzone = 0.10f,
+            sprintThreshold = 0.85f,
+            anchor = "BOTTOM_LEFT"
+        )
+        val onFootCamera = CameraConfig(
+            enabled = true,
+            rectX1 = 0.48f,
+            rectY1 = 0.14f,
+            rectX2 = 0.96f,
+            rectY2 = 0.86f,
+            sensitivityX = 1.40f,
+            sensitivityY = 1.10f,
+            deadzone = 0.08f
+        )
+        val onFootButtons = mutableListOf(
+            ButtonConfig("pb_fire", "Fire", "BUTTON_R2", -0.18f, -0.28f, 0.055f, ButtonMode.HOLD, ButtonRole.FIRE, anchor = "BOTTOM_RIGHT"),
+            ButtonConfig("pb_jump", "Jump", "BUTTON_A", -0.12f, -0.45f, 0.045f, ButtonMode.TAP, ButtonRole.NORMAL, anchor = "BOTTOM_RIGHT"),
+            ButtonConfig("pb_enter_car", "Enter Vehicle", "BUTTON_Y", -0.22f, 0.20f, 0.045f, ButtonMode.TAP, ButtonRole.NORMAL, anchor = "TOP_RIGHT", switchToLayerId = "driving", switchLayerDelayMs = 120L),
+            ButtonConfig("pb_weapon_next", "Next Weapon", "BUTTON_R1", -0.18f, 0.14f, 0.042f, ButtonMode.TAP, ButtonRole.NORMAL, anchor = "TOP_RIGHT", swipeEndX = -0.06f, swipeEndY = 0.14f, swipeDurationMs = 95L, swipeHoldEndMs = 16L)
+        )
+        val drivingJoystick = JoystickConfig(
+            enabled = true,
+            centerX = 0.30f,
+            centerY = -0.22f,
+            radius = 0.13f,
+            deadzone = 0.10f,
+            anchor = "BOTTOM_LEFT",
+            pwmSteeringEnabled = true,
+            pwmLeftX = 0.18f,
+            pwmLeftY = -0.20f,
+            pwmRightX = 0.44f,
+            pwmRightY = -0.20f,
+            pwmPeriodMs = 60L,
+            pwmFullHoldThreshold = 0.88f
+        )
+        val drivingCamera = CameraConfig(enabled = false)
+        val drivingButtons = mutableListOf(
+            ButtonConfig("pb_gas", "Gas", "BUTTON_R2", -0.16f, -0.22f, 0.055f, ButtonMode.HOLD, ButtonRole.NORMAL, anchor = "BOTTOM_RIGHT"),
+            ButtonConfig("pb_brake", "Brake / Reverse", "BUTTON_L2", -0.34f, -0.22f, 0.050f, ButtonMode.HOLD, ButtonRole.NORMAL, anchor = "BOTTOM_RIGHT"),
+            ButtonConfig("pb_handbrake", "Handbrake", "BUTTON_A", -0.16f, -0.42f, 0.045f, ButtonMode.HOLD, ButtonRole.NORMAL, anchor = "BOTTOM_RIGHT"),
+            ButtonConfig("pb_exit_car", "Exit Vehicle", "BUTTON_Y", -0.22f, 0.20f, 0.045f, ButtonMode.TAP, ButtonRole.NORMAL, anchor = "TOP_RIGHT", switchToLayerId = "on_foot", switchLayerDelayMs = 120L)
+        )
+        val profile = GameProfile(
+            id = "profile_payback3_${UUID.randomUUID().toString().take(6)}",
+            name = "Payback 3 (2-Layer + PWM)",
+            packageName = "net.apex_designs.payback2",
+            description = "2-Layer (On-Foot <-> Driving), Multi-Ratio Anchor, PWM Steering & Fixed Swipe.",
+            joystick = onFootJoystick.copy(),
+            camera = onFootCamera.copy(),
+            buttons = onFootButtons.map { it.copy() }.toMutableList(),
+            settings = GameSettings(exclusiveController = true),
+            layers = mutableListOf(
+                GameLayer(id = "on_foot", name = "On-Foot", joystick = onFootJoystick, camera = onFootCamera, buttons = onFootButtons),
+                GameLayer(id = "driving", name = "Driving", joystick = drivingJoystick, camera = drivingCamera, buttons = drivingButtons)
+            ),
+            defaultLayerId = "on_foot"
+        )
+        saveProfile(profile)
+        return profile
     }
 }

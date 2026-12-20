@@ -163,8 +163,11 @@ class ButtonProcessor(
                 if (pid != null) {
                     freePointers.add(pid)
                     val oldBtn = oldButtonsById[id]
-                    val tx = (oldBtn?.x ?: 0.5f) * injector.screenWidth
-                    val ty = (oldBtn?.y ?: 0.5f) * injector.screenHeight
+                    val (tx, ty) = if (oldBtn != null) {
+                        SafeAreaCoordResolver.resolve(oldBtn.x, oldBtn.y, oldBtn.anchor, injector)
+                    } else {
+                        (0.5f * injector.screenWidth) to (0.5f * injector.screenHeight)
+                    }
                     injector.touchUp(pid, tx, ty)
                 }
             }
@@ -343,8 +346,9 @@ class ButtonProcessor(
                             } else {
                                 Pair((Random.nextFloat() * 2f - 1f) * 2.5f, (Random.nextFloat() * 2f - 1f) * 2.5f)
                             }
-                            val tx = btn.x * screenW + driftX
-                            val ty = btn.y * screenH + driftY
+                            val (baseTx, baseTy) = SafeAreaCoordResolver.resolve(btn.x, btn.y, btn.anchor, injector)
+                            val tx = baseTx + driftX
+                            val ty = baseTy + driftY
 
                             injector.touchDown(assignedPid, tx, ty)
                             if (settings.hapticFeedback && settings.hapticFire && fireButtonIds.contains(btn.id)) {
@@ -363,8 +367,7 @@ class ButtonProcessor(
                     } finally {
                         withContext(NonCancellable) {
                             var shouldTouchUp = false
-                            val tx = btn.x * screenW
-                            val ty = btn.y * screenH
+                            val (tx, ty) = SafeAreaCoordResolver.resolve(btn.x, btn.y, btn.anchor, injector)
                             val currentJob = coroutineContext[Job]
                             synchronized(lock) {
                                 if (activeRapidFireJobs[btn.id] === currentJob) {
@@ -486,10 +489,7 @@ class ButtonProcessor(
             val mode = (btn.mode as ButtonMode?) ?: ButtonMode.HOLD
             if (mode == ButtonMode.RAPID_FIRE) {
                 activeRapidFireJobs.remove(btn.id)?.cancel()
-                val screenW = injector.screenWidth
-                val screenH = injector.screenHeight
-                val tx = btn.x * screenW
-                val ty = btn.y * screenH
+                val (tx, ty) = SafeAreaCoordResolver.resolve(btn.x, btn.y, btn.anchor, injector)
                 var pointerId: Int?
                 synchronized(lock) {
                     pointerId = activePointers.remove(btn.id)
@@ -506,10 +506,7 @@ class ButtonProcessor(
             }
 
             if (mode == ButtonMode.HOLD) {
-                val screenW = injector.screenWidth
-                val screenH = injector.screenHeight
-                val tx = btn.x * screenW
-                val ty = btn.y * screenH
+                val (tx, ty) = SafeAreaCoordResolver.resolve(btn.x, btn.y, btn.anchor, injector)
 
                 var pointerId: Int?
                 synchronized(lock) {
@@ -586,8 +583,11 @@ class ButtonProcessor(
 
             for ((btnId, pid) in activePointers) {
                 val btn = buttons.find { it.id == btnId }
-                val tx = (btn?.x ?: 0.5f) * injector.screenWidth
-                val ty = (btn?.y ?: 0.5f) * injector.screenHeight
+                val (tx, ty) = if (btn != null) {
+                    SafeAreaCoordResolver.resolve(btn.x, btn.y, btn.anchor, injector)
+                } else {
+                    (0.5f * injector.screenWidth) to (0.5f * injector.screenHeight)
+                }
                 injector.touchUp(pid, tx, ty)
             }
             activePointers.clear()
@@ -601,8 +601,7 @@ class ButtonProcessor(
     // The touch is injected while holding the lock: state change and injection are one step, so a
     // move, a pointer reuse or releaseAll can never observe a down that is not injected yet.
     private fun aimDown(btn: ButtonConfig) {
-        val cx = btn.x * injector.screenWidth
-        val cy = btn.y * injector.screenHeight
+        val (cx, cy) = SafeAreaCoordResolver.resolve(btn.x, btn.y, btn.anchor, injector)
         synchronized(lock) {
             if (activePointers.containsKey(btn.id)) return
             val pointerId = freePointers.minOrNull() ?: return

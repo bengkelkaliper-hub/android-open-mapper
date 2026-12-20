@@ -20,6 +20,7 @@ import com.kinou.gameassist.data.model.ButtonRole
 import com.kinou.gameassist.data.model.GameProfile
 import com.kinou.gameassist.data.repository.ScreenshotManager
 import com.kinou.gameassist.engine.ButtonProcessor
+import com.kinou.gameassist.engine.SafeAreaCoordResolver
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -541,8 +542,7 @@ class HudEditorOverlayView(
         // 4. Joystick Zone
         val joy = profile.joystick
         if (joy.enabled) {
-            val jx = joy.centerX * w
-            val jy = joy.centerY * h
+            val (jx, jy) = resolveEditorPos(joy.centerX, joy.centerY, joy.anchor, w, h)
             val jr = joy.radius * h
 
             canvas.drawCircle(jx, jy, jr, joyPaint)
@@ -568,8 +568,7 @@ class HudEditorOverlayView(
 
         // 5. Buttons
         for (b in profile.buttons) {
-            val bx = b.x * w
-            val by = b.y * h
+            val (bx, by) = resolveEditorPos(b.x, b.y, b.anchor, w, h)
             val br = b.radius * h
 
             val isSelected = b == selectedButton
@@ -1488,8 +1487,7 @@ class HudEditorOverlayView(
 
                 // 4. Check Buttons
                 for (b in profile.buttons.reversed()) {
-                    val bx = b.x * w
-                    val by = b.y * h
+                    val (bx, by) = resolveEditorPos(b.x, b.y, b.anchor, w, h)
                     val br = b.radius * h
                     if (hypot(tx - bx, ty - by) <= br * 1.25) {
                         selectedItem = b
@@ -1505,8 +1503,7 @@ class HudEditorOverlayView(
 
                 // 5. Check Joystick
                 val joy = profile.joystick
-                val jx = joy.centerX * w
-                val jy = joy.centerY * h
+                val (jx, jy) = resolveEditorPos(joy.centerX, joy.centerY, joy.anchor, w, h)
                 val jr = joy.radius * h
                 if (joy.enabled && hypot(tx - jx, ty - jy) <= jr) {
                     selectedItem = "JOYSTICK"
@@ -1565,13 +1562,19 @@ class HudEditorOverlayView(
 
                 when (val item = draggedItem) {
                     is ButtonConfig -> {
-                        item.x = ((tx - dragOffsetX) / w).coerceIn(0.02f, 0.98f)
-                        item.y = ((ty - dragOffsetY) / h).coerceIn(0.02f, 0.98f)
+                        val px = (tx - dragOffsetX).coerceIn(w * 0.02f, w * 0.98f)
+                        val py = (ty - dragOffsetY).coerceIn(h * 0.02f, h * 0.98f)
+                        val (nx, ny) = encodeEditorPos(px, py, item.anchor, w, h)
+                        item.x = nx
+                        item.y = ny
                         invalidate()
                     }
                     "JOYSTICK" -> {
-                        profile.joystick.centerX = ((tx - dragOffsetX) / w).coerceIn(0.05f, 0.50f)
-                        profile.joystick.centerY = ((ty - dragOffsetY) / h).coerceIn(0.05f, 0.95f)
+                        val px = (tx - dragOffsetX).coerceIn(w * 0.05f, w * 0.50f)
+                        val py = (ty - dragOffsetY).coerceIn(h * 0.05f, h * 0.95f)
+                        val (nx, ny) = encodeEditorPos(px, py, profile.joystick.anchor, w, h)
+                        profile.joystick.centerX = nx
+                        profile.joystick.centerY = ny
                         invalidate()
                     }
                     "CAMERA" -> {
@@ -1632,15 +1635,41 @@ class HudEditorOverlayView(
         return super.onTouchEvent(event)
     }
 
+    private fun resolveEditorPos(x: Float, y: Float, anchor: String?, w: Float, h: Float): Pair<Float, Float> {
+        val wi = w.toInt().coerceAtLeast(1)
+        val hi = h.toInt().coerceAtLeast(1)
+        return SafeAreaCoordResolver.resolveWithBounds(x, y, anchor, wi, hi, 0, 0, wi, hi)
+    }
+
+    private fun encodeEditorPos(px: Float, py: Float, anchor: String?, w: Float, h: Float): Pair<Float, Float> {
+        val wf = w.coerceAtLeast(1f)
+        val hf = h.coerceAtLeast(1f)
+        if (anchor.isNullOrBlank()) {
+            return (px / wf) to (py / hf)
+        }
+        val encoded = SafeAreaCoordResolver.encodeWithAnchor(px, py, anchor, 0f, 0f, wf, hf)
+        return encoded.x to encoded.y
+    }
+
     private fun nudgeSelectedItem(dx: Float, dy: Float) {
+        val wf = width.toFloat().coerceAtLeast(1f)
+        val hf = height.toFloat().coerceAtLeast(1f)
         when (val item = selectedItem) {
             is ButtonConfig -> {
-                item.x = (item.x + dx).coerceIn(0.02f, 0.98f)
-                item.y = (item.y + dy).coerceIn(0.02f, 0.98f)
+                val (cx, cy) = resolveEditorPos(item.x, item.y, item.anchor, wf, hf)
+                val px = (cx + dx * wf).coerceIn(wf * 0.02f, wf * 0.98f)
+                val py = (cy + dy * hf).coerceIn(hf * 0.02f, hf * 0.98f)
+                val (nx, ny) = encodeEditorPos(px, py, item.anchor, wf, hf)
+                item.x = nx
+                item.y = ny
             }
             "JOYSTICK" -> {
-                profile.joystick.centerX = (profile.joystick.centerX + dx).coerceIn(0.05f, 0.50f)
-                profile.joystick.centerY = (profile.joystick.centerY + dy).coerceIn(0.05f, 0.95f)
+                val (cx, cy) = resolveEditorPos(profile.joystick.centerX, profile.joystick.centerY, profile.joystick.anchor, wf, hf)
+                val px = (cx + dx * wf).coerceIn(wf * 0.05f, wf * 0.50f)
+                val py = (cy + dy * hf).coerceIn(hf * 0.05f, hf * 0.95f)
+                val (nx, ny) = encodeEditorPos(px, py, profile.joystick.anchor, wf, hf)
+                profile.joystick.centerX = nx
+                profile.joystick.centerY = ny
             }
             "CAMERA" -> {
                 val c = profile.camera

@@ -35,7 +35,8 @@ class EdgeHandleOverlayView(
     private val onPersistAntiRecoilSpeed: ((Float) -> Unit)? = null,
     // Floating bubble instead of the edge tab: it can sit away from the screen edges, where
     // gesture navigation would otherwise take the swipe (issue #30).
-    private val bubble: Boolean = false
+    private val bubble: Boolean = false,
+    private val onStartAutoMap: (() -> Unit)? = null
 ) : View(context) {
 
     companion object {
@@ -74,11 +75,14 @@ class EdgeHandleOverlayView(
     val restingWidth = ((if (bubble) 46 else 16) * density).toInt()
     val restingHeight = ((if (bubble) 46 else 90) * density).toInt()
     val menuWidth = (210 * density).toInt()
-    val menuHeight = (268 * density).toInt()
+    val menuHeight = ((if (onStartAutoMap != null) 310 else 268) * density).toInt()
 
     // Dynamic height when anti-recoil is active
     val currentMenuHeight: Int
-        get() = if (isAntiRecoilActive?.invoke() == true) (316 * density).toInt() else menuHeight
+        get() {
+            val extra = if (onStartAutoMap != null) 42 else 0
+            return if (isAntiRecoilActive?.invoke() == true) ((316 + extra) * density).toInt() else menuHeight
+        }
 
     private val triggerThreshold = 55 * density
     private val cornerRadius = 14 * density
@@ -97,7 +101,7 @@ class EdgeHandleOverlayView(
     private var isSlidingToOpen = false
     private var hasHapticPlayed = false
 
-    private enum class MenuButton { HUD, STRAFE, RECOIL, RECOIL_DEC, RECOIL_INC, APP, STOP, CLOSE }
+    private enum class MenuButton { HUD, AUTOMAP, STRAFE, RECOIL, RECOIL_DEC, RECOIL_INC, APP, STOP, CLOSE }
     private var pressedButton: MenuButton? = null
 
     // Recoil slider drag tracking & button rects
@@ -442,8 +446,20 @@ class EdgeHandleOverlayView(
             alpha = a
         )
 
+        var yOff = 78 * density
+        if (onStartAutoMap != null) {
+            drawMenuButton(
+                canvas, RectF(btnLeft, yOff, btnRight, yOff + btnHeight),
+                label = "Auto-Map (Rekam)", icon = "⏺",
+                accentColor = 0xFFFF3366.toInt(),
+                isPressed = pressedButton == MenuButton.AUTOMAP,
+                alpha = a
+            )
+            yOff += 42 * density
+        }
+
         // Button 2: ⚡ Auto Strafe Toggle
-        val btn2Top = 78 * density
+        val btn2Top = yOff
         val btn2Bottom = btn2Top + btnHeight
         val strafeOn = isStrafeActive?.invoke() ?: false
         val strafeLabel = if (strafeOn) context.getString(com.kinou.gameassist.R.string.overlay_handle_strafe_on) else context.getString(com.kinou.gameassist.R.string.overlay_handle_strafe_off)
@@ -457,7 +473,7 @@ class EdgeHandleOverlayView(
         )
 
         // Button 3: 🎯 Anti-Recul Toggle
-        val btn3Top = 120 * density
+        val btn3Top = yOff + 42 * density
         val btn3Bottom = btn3Top + btnHeight
         val recoilOn = isAntiRecoilActive?.invoke() ?: false
         val recoilLabel = if (recoilOn) context.getString(com.kinou.gameassist.R.string.overlay_handle_recoil_on) else context.getString(com.kinou.gameassist.R.string.overlay_handle_recoil_off)
@@ -470,7 +486,7 @@ class EdgeHandleOverlayView(
             alpha = a
         )
 
-        var curTop = 162 * density
+        var curTop = yOff + 84 * density
 
         // Anti-Recoil Speed Slider (if Anti-Recoil is active)
         if (recoilOn) {
@@ -622,23 +638,30 @@ class EdgeHandleOverlayView(
         val btn1Top = 36 * density
         if (x in btnLeft..btnRight && y in btn1Top..(btn1Top + btnHeight)) return MenuButton.HUD
 
-        val btn2Top = 78 * density
+        var yOff = 78 * density
+        if (onStartAutoMap != null) {
+            if (x in btnLeft..btnRight && y in yOff..(yOff + btnHeight)) return MenuButton.AUTOMAP
+            yOff += 42 * density
+        }
+
+        val btn2Top = yOff
         if (x in btnLeft..btnRight && y in btn2Top..(btn2Top + btnHeight)) return MenuButton.STRAFE
 
-        val btn3Top = 120 * density
+        val btn3Top = yOff + 42 * density
         if (x in btnLeft..btnRight && y in btn3Top..(btn3Top + btnHeight)) return MenuButton.RECOIL
 
+        val baseBottomTop = yOff + 84 * density
         if (recoilOn) {
             if (btnRecoilDecRect.contains(x, y)) return MenuButton.RECOIL_DEC
             if (btnRecoilIncRect.contains(x, y)) return MenuButton.RECOIL_INC
 
-            val btn4Top = 162 * density + 42 * density + 6 * density
+            val btn4Top = baseBottomTop + 42 * density + 6 * density
             if (x in btnLeft..btnRight && y in btn4Top..(btn4Top + btnHeight)) return MenuButton.APP
 
             val btn5Top = btn4Top + btnHeight + 4 * density
             if (x in btnLeft..btnRight && y in btn5Top..(btn5Top + btnHeight)) return MenuButton.STOP
         } else {
-            val btn4Top = 162 * density
+            val btn4Top = baseBottomTop
             if (x in btnLeft..btnRight && y in btn4Top..(btn4Top + btnHeight)) return MenuButton.APP
 
             val btn5Top = btn4Top + btnHeight + 4 * density
@@ -718,6 +741,7 @@ class EdgeHandleOverlayView(
 
                     when (targetBtn) {
                         MenuButton.HUD -> closeMenu { onOpenHud() }
+                        MenuButton.AUTOMAP -> closeMenu { onStartAutoMap?.invoke() }
                         MenuButton.STRAFE -> {
                             onToggleStrafe?.invoke()
                             performHapticFeedback(HapticFeedbackConstants.CONFIRM)

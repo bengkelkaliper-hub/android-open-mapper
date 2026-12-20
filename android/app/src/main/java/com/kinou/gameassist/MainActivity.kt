@@ -34,6 +34,7 @@ import com.kinou.gameassist.service.OverlayService
 import com.kinou.gameassist.util.profileAfterDelete
 import com.kinou.gameassist.util.shouldPushLiveProfileUpdate
 import com.kinou.gameassist.ui.ProfileSelection
+import com.kinou.gameassist.ui.screens.AutoMapReviewScreen
 import com.kinou.gameassist.ui.screens.BugReportScreen
 import com.kinou.gameassist.ui.screens.CommunityScreen
 import com.kinou.gameassist.ui.screens.GamepadTestScreen
@@ -58,14 +59,18 @@ enum class Screen {
     GAMEPAD_TEST,
     VISUAL_HUD_EDITOR,
     BUG_REPORT,
-    PROFILE_EDIT
+    PROFILE_EDIT,
+    AUTO_MAP
 }
 
 class MainActivity : AppCompatActivity() {
 
     companion object {
+        const val EXTRA_OPEN_AUTOMAP = "EXTRA_OPEN_AUTOMAP"
         private const val INTERVAL_BUFFER_CAPACITY = 50
     }
+
+    private val openAutoMapTrigger = mutableIntStateOf(0)
 
     private lateinit var repository: ProfileRepository
 
@@ -170,9 +175,19 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {}
         }
 
+        if (intent?.getBooleanExtra(EXTRA_OPEN_AUTOMAP, false) == true) {
+            openAutoMapTrigger.intValue += 1
+        }
+
         setContent {
             GameAssistTheme {
                 var currentScreen by remember { mutableStateOf(Screen.HOME) }
+                val autoMapTrigger by openAutoMapTrigger
+                LaunchedEffect(autoMapTrigger) {
+                    if (autoMapTrigger > 0) {
+                        currentScreen = Screen.AUTO_MAP
+                    }
+                }
                 val profiles by repository.profilesFlow.collectAsState()
                 var selectedProfile by remember { mutableStateOf<GameProfile?>(null) }
                 var editTargetProfile by remember { mutableStateOf<GameProfile?>(null) }
@@ -300,7 +315,8 @@ class MainActivity : AppCompatActivity() {
                                 isServiceRunning = isServiceRunning,
                                 onNavigateToTest = { currentScreen = Screen.GAMEPAD_TEST },
                                 onNavigateToProfiles = { currentScreen = Screen.PROFILES },
-                                onNavigateToBugReport = { currentScreen = Screen.BUG_REPORT }
+                                onNavigateToBugReport = { currentScreen = Screen.BUG_REPORT },
+                                onNavigateToAutoMap = { currentScreen = Screen.AUTO_MAP }
                             )
 
                             Screen.GAMEPAD_TEST -> GamepadTestScreen(
@@ -458,10 +474,36 @@ class MainActivity : AppCompatActivity() {
                                     OverlayService.updateLiveProfile(imp)
                                 }
                             )
+
+                            Screen.AUTO_MAP -> AutoMapReviewScreen(
+                                onSaveAndActivateProfile = { prof ->
+                                    lifecycleScope.launch { repository.saveProfileAsync(prof) }
+                                    selectedProfile = prof
+                                    OverlayService.updateLiveProfile(prof)
+                                },
+                                onCreatePayback3Preset = {
+                                    lifecycleScope.launch {
+                                        val preset = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                            repository.createPayback3PresetProfile()
+                                        }
+                                        selectedProfile = preset
+                                        OverlayService.updateLiveProfile(preset)
+                                    }
+                                },
+                                onBack = { currentScreen = Screen.HOME }
+                            )
                         }
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_AUTOMAP, false)) {
+            openAutoMapTrigger.intValue += 1
         }
     }
 

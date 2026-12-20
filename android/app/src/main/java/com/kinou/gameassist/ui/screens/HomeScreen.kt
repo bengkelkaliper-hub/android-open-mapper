@@ -55,7 +55,8 @@ fun HomeScreen(
     isServiceRunning: Boolean,
     onNavigateToTest: () -> Unit,
     onNavigateToProfiles: () -> Unit,
-    onNavigateToBugReport: () -> Unit
+    onNavigateToBugReport: () -> Unit,
+    onNavigateToAutoMap: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -413,6 +414,18 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("${selectedProfile.name}", color = NeonGreen, fontWeight = FontWeight.Bold)
                     }
+                }
+
+                // Auto-Map (Play-to-Learn + Vision AI)
+                OutlinedButton(
+                    onClick = onNavigateToAutoMap,
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, NeonCyan.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Auto-Map (Play-to-Learn & AI)", color = NeonCyan, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 }
             }
 

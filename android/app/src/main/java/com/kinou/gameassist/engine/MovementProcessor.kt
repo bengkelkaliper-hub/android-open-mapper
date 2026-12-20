@@ -196,10 +196,7 @@ class MovementProcessor(
             pwmSteering.release()
             if (isActive) {
                 val cfg = config
-                val screenW = injector.screenWidth
-                val screenH = injector.screenHeight
-                val centerX = cfg.centerX * screenW
-                val centerY = cfg.centerY * screenH
+                val (centerX, centerY) = SafeAreaCoordResolver.resolve(cfg.centerX, cfg.centerY, cfg.anchor, injector)
                 injector.touchUp(POINTER_JOYSTICK, centerX, centerY)
                 isActive = false
                 ditherPhase = 0f

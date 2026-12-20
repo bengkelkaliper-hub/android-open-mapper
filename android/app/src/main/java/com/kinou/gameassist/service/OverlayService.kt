@@ -27,6 +27,12 @@ import com.kinou.gameassist.engine.TacticalKind
 import com.kinou.gameassist.injector.ShizukuManager
 import com.kinou.gameassist.injector.ShizukuStatus
 import com.kinou.gameassist.injector.ShizukuTouchInjector
+import com.kinou.gameassist.automap.AutoMapPendingResult
+import com.kinou.gameassist.automap.AutoMapSessionHolder
+import com.kinou.gameassist.automap.PlayToLearnAnalyzer
+import com.kinou.gameassist.automap.RecordingLayer
+import com.kinou.gameassist.automap.TouchEvdevRecorder
+import com.kinou.gameassist.ui.overlay.AutoMapRecorderOverlayView
 import com.kinou.gameassist.ui.overlay.CursorOverlayView
 import com.kinou.gameassist.ui.overlay.EdgeHandleOverlayView
 import com.kinou.gameassist.ui.overlay.HudEditorOverlayView
@@ -52,7 +58,10 @@ class OverlayService : LifecycleService() {
         const val NOTIFICATION_ID = 2026
         const val ACTION_START = "ACTION_START"
         const val ACTION_STOP = "ACTION_STOP"
+        const val ACTION_START_AUTOMAP = "ACTION_START_AUTOMAP"
         const val EXTRA_PROFILE_ID = "EXTRA_PROFILE_ID"
+        const val EXTRA_AUTOMAP_NAME = "EXTRA_AUTOMAP_NAME"
+        const val EXTRA_AUTOMAP_PKG = "EXTRA_AUTOMAP_PKG"
 
         // Délai avant d'écrire la vitesse du curseur sur disque (voir cursorSpeedSave).
         private const val CURSOR_SPEED_SAVE_DEBOUNCE_MS = 400L
@@ -109,6 +118,11 @@ class OverlayService : LifecycleService() {
     }
 
     private var editorView: HudEditorOverlayView? = null
+    private var autoMapRecorder: TouchEvdevRecorder? = null
+    private var autoMapOverlayView: AutoMapRecorderOverlayView? = null
+    private var autoMapStateJob: kotlinx.coroutines.Job? = null
+    private var autoMapProfileName: String = "Auto-Map Game"
+    private var autoMapPackageName: String = "com.game.app"
 
     // Curseur virtuel (L3+R3)
     private var cursorView: CursorOverlayView? = null
@@ -296,6 +310,12 @@ class OverlayService : LifecycleService() {
         getSharedPreferences(EdgeHandleOverlayView.PREFS, Context.MODE_PRIVATE)
             .registerOnSharedPreferenceChangeListener(handleStyleListener)
 
+        if (action == ACTION_START_AUTOMAP) {
+            val name = intent?.getStringExtra(EXTRA_AUTOMAP_NAME) ?: "Auto-Map Game"
+            val pkg = intent?.getStringExtra(EXTRA_AUTOMAP_PKG) ?: "com.game.app"
+            startAutoMapRecording(name, pkg)
+        }
+
         return START_STICKY
     }
 
@@ -304,6 +324,19 @@ class OverlayService : LifecycleService() {
         @Suppress("DEPRECATION")
         windowManager.defaultDisplay.getRealMetrics(dm)
         injector.setScreenResolution(dm.widthPixels, dm.heightPixels)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val cutout = windowManager.currentWindowMetrics.windowInsets.displayCutout
+                if (cutout != null) {
+                    injector.setSafeAreaInsets(
+                        cutout.safeInsetLeft,
+                        cutout.safeInsetTop,
+                        cutout.safeInsetRight,
+                        cutout.safeInsetBottom
+                    )
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     private fun startForegroundService() {
@@ -440,7 +473,13 @@ class OverlayService : LifecycleService() {
                     }
                 }
             },
-            bubble = EdgeHandleOverlayView.isBubble(this)
+            bubble = EdgeHandleOverlayView.isBubble(this),
+            onStartAutoMap = {
+                startAutoMapRecording(
+                    currentProfile?.name ?: "Auto-Map Game",
+                    currentProfile?.packageName ?: "com.game.app"
+                )
+            }
         )
 
         windowManager.addView(edgeHandleView, edgeHandleParams)
@@ -712,8 +751,137 @@ class OverlayService : LifecycleService() {
         edgeHandleView = null
         safeRemoveView(editorView)
         editorView = null
+        cancelAutoMapRecording()
         hideCursorOverlay()
 
         super.onDestroy()
+    }
+
+    private fun startAutoMapRecording(profileName: String, packageName: String) {
+        if (autoMapRecorder != null) return
+        updateScreenMetrics()
+        autoMapProfileName = profileName
+        autoMapPackageName = packageName
+
+        engine.setInjectionSuspended(true)
+        edgeHandleView?.visibility = View.GONE
+
+        val recorder = TouchEvdevRecorder(
+            context = this,
+            scope = lifecycleScope,
+            screenWidth = injector.screenWidth,
+            screenHeight = injector.screenHeight,
+            safeLeft = injector.safeLeftPx,
+            safeTop = injector.safeTopPx,
+            safeRight = injector.safeRightPx,
+            safeBottom = injector.safeBottomPx
+        )
+        autoMapRecorder = recorder
+        recorder.start()
+
+        val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            layoutFlag,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = (16 * resources.displayMetrics.density).toInt()
+        }
+
+        val overlay = AutoMapRecorderOverlayView(
+            context = this,
+            windowManager = windowManager,
+            params = params,
+            onSwitchLayer = { newLayer ->
+                recorder.switchLayer(newLayer)
+                mainHandler.postDelayed({
+                    if (autoMapRecorder === recorder) {
+                        recorder.captureScreenshot(newLayer)
+                    }
+                }, 1200L)
+            },
+            onCaptureScreenshot = { layer ->
+                recorder.captureScreenshot(layer)
+                android.widget.Toast.makeText(this, "Screenshot ${layer.name} diambil", android.widget.Toast.LENGTH_SHORT).show()
+            },
+            onFinish = {
+                finishAutoMapRecording()
+            },
+            onCancel = {
+                cancelAutoMapRecording()
+                android.widget.Toast.makeText(this, "Auto-Map dibatalkan", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        )
+        params.width = overlay.pillWidth
+        params.height = overlay.pillHeight
+
+        try {
+            windowManager.addView(overlay, params)
+            autoMapOverlayView = overlay
+        } catch (e: Exception) {
+            AppLog.w("Service", "AutoMap overlay failed: ${e.message}")
+        }
+
+        autoMapStateJob = lifecycleScope.launch {
+            recorder.state.collect { st ->
+                autoMapOverlayView?.updateState(st)
+            }
+        }
+
+        // Capture initial ON_FOOT screenshot after user settles into game
+        mainHandler.postDelayed({
+            if (autoMapRecorder === recorder) {
+                recorder.captureScreenshot(RecordingLayer.ON_FOOT)
+            }
+        }, 2500L)
+    }
+
+    private fun finishAutoMapRecording() {
+        val recorder = autoMapRecorder ?: return
+        val exclusionRect = autoMapOverlayView?.currentNormalizedRect(injector.screenWidth, injector.screenHeight)
+        val excluded = if (exclusionRect != null) listOf(exclusionRect) else emptyList()
+
+        autoMapStateJob?.cancel()
+        autoMapStateJob = null
+        safeRemoveView(autoMapOverlayView)
+        autoMapOverlayView = null
+        autoMapRecorder = null
+
+        edgeHandleView?.visibility = View.VISIBLE
+        engine.setInjectionSuspended(false)
+
+        lifecycleScope.launch(Dispatchers.Default) {
+            val session = recorder.stop(excluded)
+            val generated = PlayToLearnAnalyzer.analyze(session, autoMapProfileName, autoMapPackageName)
+            AutoMapSessionHolder.publish(AutoMapPendingResult(generated, session))
+            withContext(Dispatchers.Main) {
+                val appIntent = Intent(this@OverlayService, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra(MainActivity.EXTRA_OPEN_AUTOMAP, true)
+                }
+                startActivity(appIntent)
+            }
+        }
+    }
+
+    private fun cancelAutoMapRecording() {
+        val recorder = autoMapRecorder ?: return
+        autoMapStateJob?.cancel()
+        autoMapStateJob = null
+        safeRemoveView(autoMapOverlayView)
+        autoMapOverlayView = null
+        autoMapRecorder = null
+        recorder.stop()
+        edgeHandleView?.visibility = View.VISIBLE
+        engine.setInjectionSuspended(false)
     }
 }

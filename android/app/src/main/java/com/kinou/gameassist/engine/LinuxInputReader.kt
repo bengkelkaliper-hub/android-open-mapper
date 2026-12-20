@@ -271,7 +271,7 @@ class LinuxInputReader(
             shizukuNewProcessMethod?.invoke(null, cmd, null, null) as? Process
         }
 
-        private fun spawnShizukuProcess(cmd: Array<String>): Process? {
+        internal fun spawnShizukuProcess(cmd: Array<String>): Process? {
             return try {
                 processSpawner(cmd)
             } catch (e: Exception) {
