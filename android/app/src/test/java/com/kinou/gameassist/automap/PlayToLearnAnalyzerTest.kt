@@ -2,6 +2,7 @@ package com.kinou.gameassist.automap
 
 import com.kinou.gameassist.data.model.ButtonMode
 import com.kinou.gameassist.data.model.ButtonRole
+import com.kinou.gameassist.data.model.CameraMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -112,5 +113,35 @@ class PlayToLearnAnalyzerTest {
         assertEquals("BOTTOM_LEFT", driving.joystick.anchor)
         assertNotNull(driving.buttons.firstOrNull { it.gamepadButton == "BUTTON_R2" })
         assertNotNull(driving.buttons.firstOrNull { it.gamepadButton == "BUTTON_L2" })
+    }
+
+    @Test
+    fun analyzeExplicitCapturesKeepsSingleTapButtonsWithoutNoiseFiltering() {
+        val strokes = listOf(
+            // Single explicit captures (1 tap each, should NEVER be dropped!)
+            tapStroke(1, RecordingLayer.ON_FOOT, 0.85f, 0.72f, 1000L, 90L),
+            tapStroke(2, RecordingLayer.ON_FOOT, 0.90f, 0.55f, 2000L, 80L),
+            tapStroke(3, RecordingLayer.ON_FOOT, 0.50f, 0.50f, 3000L, 80L),
+            // Driving single captures: 2 left steering taps + Gas
+            tapStroke(4, RecordingLayer.DRIVING, 0.14f, 0.78f, 4000L, 100L),
+            tapStroke(5, RecordingLayer.DRIVING, 0.28f, 0.78f, 5000L, 100L),
+            tapStroke(6, RecordingLayer.DRIVING, 0.88f, 0.78f, 6000L, 120L)
+        )
+        val session = RecordedSession(
+            screenWidth = 2712,
+            screenHeight = 1220,
+            safeLeft = 117,
+            safeTop = 0,
+            safeRight = 2712,
+            safeBottom = 1220,
+            strokes = strokes,
+            layerSwitchEventsMs = emptyList()
+        )
+        val profile = PlayToLearnAnalyzer.analyzeExplicitCaptures(session, "Payback 3 Manual", "net.apex_designs.pb3")
+        assertEquals(2, profile.layers.size)
+        assertEquals(3, profile.layers[0].buttons.size)
+        assertEquals(CameraMode.AIM, profile.layers[0].camera.mode)
+        assertTrue(profile.layers[1].joystick.pwmSteeringEnabled)
+        assertEquals(1, profile.layers[1].buttons.size)
     }
 }

@@ -4,6 +4,7 @@ import com.kinou.gameassist.data.model.ButtonConfig
 import com.kinou.gameassist.data.model.ButtonMode
 import com.kinou.gameassist.data.model.ButtonRole
 import com.kinou.gameassist.data.model.CameraConfig
+import com.kinou.gameassist.data.model.CameraMode
 import com.kinou.gameassist.data.model.GameLayer
 import com.kinou.gameassist.data.model.GameProfile
 import com.kinou.gameassist.data.model.GameSettings
@@ -111,6 +112,229 @@ object PlayToLearnAnalyzer {
             settings = GameSettings(exclusiveController = true),
             layers = layers,
             defaultLayerId = if (hasTwoLayers) "on_foot" else null
+        )
+    }
+
+    /**
+     * Converts explicit + / - captured strokes into a ready-to-use profile without dropping
+     * any single-tap button as noise.
+     */
+    fun analyzeExplicitCaptures(
+        session: RecordedSession,
+        profileName: String,
+        packageName: String
+    ): GameProfile {
+        val w = session.screenWidth.coerceAtLeast(1).toFloat()
+        val h = session.screenHeight.coerceAtLeast(1).toFloat()
+        val aspect = w / h
+
+        val safeLeft = session.safeLeft.toFloat()
+        val safeTop = session.safeTop.toFloat()
+        val safeRight = session.safeRight.coerceAtLeast(session.safeLeft + 1).toFloat()
+        val safeBottom = session.safeBottom.coerceAtLeast(session.safeTop + 1).toFloat()
+
+        val onFootStrokes = session.strokes.filter { it.samples.isNotEmpty() && it.layer == RecordingLayer.ON_FOOT }
+        val drivingStrokes = session.strokes.filter { it.samples.isNotEmpty() && it.layer == RecordingLayer.DRIVING }
+        val hasTwoLayers = drivingStrokes.isNotEmpty()
+
+        val onFootLayer = buildExplicitLayer(
+            layerId = "on_foot",
+            layerName = "On-Foot",
+            isDriving = false,
+            strokes = onFootStrokes,
+            targetSwitchLayerId = if (hasTwoLayers) "driving" else null,
+            w = w, h = h, aspect = aspect,
+            safeLeft = safeLeft, safeTop = safeTop, safeRight = safeRight, safeBottom = safeBottom
+        )
+
+        val layers = mutableListOf<GameLayer>()
+        if (hasTwoLayers) {
+            val drivingLayer = buildExplicitLayer(
+                layerId = "driving",
+                layerName = "Driving",
+                isDriving = true,
+                strokes = drivingStrokes,
+                targetSwitchLayerId = "on_foot",
+                w = w, h = h, aspect = aspect,
+                safeLeft = safeLeft, safeTop = safeTop, safeRight = safeRight, safeBottom = safeBottom
+            )
+            layers.add(onFootLayer)
+            layers.add(drivingLayer)
+        }
+
+        return GameProfile(
+            id = "automap_${UUID.randomUUID().toString().take(8)}",
+            name = profileName.ifBlank { "Payback 3 (Auto-Map)" },
+            packageName = packageName.ifBlank { "net.apex_designs.pb3" },
+            description = if (hasTwoLayers) "Manual + / - 2-Layer Auto-Map" else "Manual + / - Auto-Map",
+            joystick = onFootLayer.joystick.copy(),
+            camera = onFootLayer.camera.copy(),
+            buttons = onFootLayer.buttons.map { it.copy() }.toMutableList(),
+            settings = GameSettings(exclusiveController = true),
+            layers = layers,
+            defaultLayerId = if (hasTwoLayers) "on_foot" else null
+        )
+    }
+
+    private fun buildExplicitLayer(
+        layerId: String,
+        layerName: String,
+        isDriving: Boolean,
+        strokes: List<TouchStroke>,
+        targetSwitchLayerId: String?,
+        w: Float, h: Float, aspect: Float,
+        safeLeft: Float, safeTop: Float, safeRight: Float, safeBottom: Float
+    ): GameLayer {
+        val joystickStrokes = mutableListOf<TouchStroke>()
+        val swipeStrokes = mutableListOf<TouchStroke>()
+        val tapStrokes = mutableListOf<TouchStroke>()
+
+        for (s in strokes) {
+            val dispH = s.displacementH(aspect)
+            val pathH = s.pathLengthH(aspect)
+            val straightness = dispH / pathH.coerceAtLeast(0.001f)
+            when {
+                s.startX < 0.45f && (s.durationMs >= 350L || pathH >= 0.08f) -> joystickStrokes.add(s)
+                s.durationMs in 40L..280L && dispH >= 0.05f && straightness >= 0.78f -> swipeStrokes.add(s)
+                else -> tapStrokes.add(s)
+            }
+        }
+
+        var joystickConfig = if (joystickStrokes.isNotEmpty()) {
+            buildJoystickConfig(joystickStrokes, w, h, aspect, safeLeft, safeTop, safeRight, safeBottom)
+        } else {
+            JoystickConfig(enabled = !isDriving, centerX = 0.34f, centerY = -0.26f, radius = 0.13f, anchor = "BOTTOM_LEFT")
+        }
+
+        val remainingTaps = tapStrokes.toMutableList()
+        if (isDriving && joystickStrokes.isEmpty()) {
+            val leftTaps = remainingTaps.filter { it.meanX < 0.42f }
+            if (leftTaps.size >= 2) {
+                val sortedLeft = leftTaps.sortedBy { it.meanX }
+                val lTap = sortedLeft.first()
+                val rTap = sortedLeft.last()
+                if (abs(lTap.meanY - rTap.meanY) < 0.22f && abs(lTap.meanX - rTap.meanX) >= 0.05f) {
+                    val anchor = "BOTTOM_LEFT"
+                    val lEnc = SafeAreaCoordResolver.encodeWithAnchor(lTap.meanX * w, lTap.meanY * h, anchor, safeLeft, safeTop, safeRight, safeBottom)
+                    val rEnc = SafeAreaCoordResolver.encodeWithAnchor(rTap.meanX * w, rTap.meanY * h, anchor, safeLeft, safeTop, safeRight, safeBottom)
+                    joystickConfig = JoystickConfig(
+                        enabled = true,
+                        centerX = (lEnc.x + rEnc.x) * 0.5f,
+                        centerY = (lEnc.y + rEnc.y) * 0.5f,
+                        radius = 0.13f,
+                        deadzone = 0.10f,
+                        anchor = anchor,
+                        pwmSteeringEnabled = true,
+                        pwmLeftX = lEnc.x,
+                        pwmLeftY = lEnc.y,
+                        pwmRightX = rEnc.x,
+                        pwmRightY = rEnc.y,
+                        pwmPeriodMs = 60L,
+                        pwmFullHoldThreshold = 0.88f
+                    )
+                    remainingTaps.remove(lTap)
+                    remainingTaps.remove(rTap)
+                }
+            }
+        }
+
+        val cameraConfig = if (!isDriving) {
+            CameraConfig(
+                enabled = true,
+                mode = CameraMode.AIM,
+                rectX1 = 0.48f,
+                rectY1 = 0.14f,
+                rectX2 = 0.96f,
+                rectY2 = 0.86f,
+                sensitivityX = 0.85f,
+                sensitivityY = 0.65f,
+                smoothing = 0.55f
+            )
+        } else {
+            CameraConfig(enabled = false)
+        }
+
+        val usedKeys = mutableSetOf<String>()
+        val outButtons = mutableListOf<ButtonConfig>()
+        val keyOrder = if (isDriving) {
+            listOf("BUTTON_R2", "BUTTON_L2", "BUTTON_A", "BUTTON_Y", "BUTTON_R1", "BUTTON_B", "BUTTON_X", "BUTTON_L1", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT")
+        } else {
+            listOf("BUTTON_R2", "BUTTON_A", "BUTTON_X", "BUTTON_B", "BUTTON_L2", "BUTTON_R1", "BUTTON_Y", "BUTTON_L1", "DPAD_UP", "DPAD_RIGHT", "DPAD_DOWN", "DPAD_LEFT")
+        }
+
+        var idx = 1
+        remainingTaps.forEachIndexed { i, tap ->
+            val key = keyOrder.getOrElse(i) { "BUTTON_SELECT" }
+            if (key in usedKeys) return@forEachIndexed
+            usedKeys.add(key)
+
+            val enc = SafeAreaCoordResolver.screenToAnchor(tap.meanX * w, tap.meanY * h, safeLeft, safeTop, safeRight, safeBottom)
+            val isFire = !isDriving && key == "BUTTON_R2"
+            val isSwitch = targetSwitchLayerId != null && key == "BUTTON_Y"
+            val mode = if (key == "BUTTON_R2" || (isDriving && key == "BUTTON_L2") || tap.durationMs >= 220L) ButtonMode.HOLD else ButtonMode.TAP
+            val role = when {
+                isFire -> ButtonRole.FIRE
+                !isDriving && key == "BUTTON_X" -> ButtonRole.RELOAD
+                !isDriving && key == "BUTTON_L2" -> ButtonRole.ADS
+                else -> ButtonRole.NORMAL
+            }
+            val label = when {
+                isSwitch && isDriving -> "Exit Vehicle"
+                isSwitch && !isDriving -> "Enter Vehicle"
+                isDriving && key == "BUTTON_R2" -> "Gas"
+                isDriving && key == "BUTTON_L2" -> "Brake"
+                !isDriving && key == "BUTTON_R2" -> "Fire"
+                !isDriving && key == "BUTTON_A" -> "Jump"
+                else -> key.replace("BUTTON_", "")
+            }
+
+            outButtons.add(
+                ButtonConfig(
+                    id = "${layerId}_cap_${idx++}",
+                    label = label,
+                    gamepadButton = key,
+                    x = enc.x,
+                    y = enc.y,
+                    radius = 0.048f,
+                    mode = mode,
+                    role = role,
+                    anchor = enc.anchor,
+                    switchToLayerId = if (isSwitch) targetSwitchLayerId else null,
+                    switchLayerDelayMs = 120L
+                )
+            )
+        }
+
+        for (sw in swipeStrokes) {
+            val nextKey = keyOrder.firstOrNull { it !in usedKeys } ?: break
+            usedKeys.add(nextKey)
+            val startEnc = SafeAreaCoordResolver.screenToAnchor(sw.startX * w, sw.startY * h, safeLeft, safeTop, safeRight, safeBottom)
+            val endEnc = SafeAreaCoordResolver.encodeWithAnchor(sw.endX * w, sw.endY * h, startEnc.anchor, safeLeft, safeTop, safeRight, safeBottom)
+            outButtons.add(
+                ButtonConfig(
+                    id = "${layerId}_sw_${idx++}",
+                    label = "Swipe $nextKey",
+                    gamepadButton = nextKey,
+                    x = startEnc.x,
+                    y = startEnc.y,
+                    radius = 0.045f,
+                    mode = ButtonMode.TAP,
+                    role = ButtonRole.NORMAL,
+                    anchor = startEnc.anchor,
+                    swipeEndX = endEnc.x,
+                    swipeEndY = endEnc.y,
+                    swipeDurationMs = sw.durationMs.coerceIn(45L, 250L),
+                    swipeHoldEndMs = 16L
+                )
+            )
+        }
+
+        return GameLayer(
+            id = layerId,
+            name = layerName,
+            joystick = joystickConfig,
+            camera = cameraConfig,
+            buttons = outButtons
         )
     }
 
@@ -376,10 +600,14 @@ object PlayToLearnAnalyzer {
         val y2 = (maxY + 0.04f).coerceIn(y1 + 0.15f, 0.95f)
         return CameraConfig(
             enabled = true,
+            mode = CameraMode.AIM,
             rectX1 = x1,
             rectY1 = y1,
             rectX2 = x2,
-            rectY2 = y2
+            rectY2 = y2,
+            sensitivityX = 0.85f,
+            sensitivityY = 0.65f,
+            smoothing = 0.55f
         )
     }
 

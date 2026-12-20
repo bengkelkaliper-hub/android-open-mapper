@@ -8,6 +8,7 @@ import com.kinou.gameassist.data.model.ButtonConfig
 import com.kinou.gameassist.data.model.ButtonMode
 import com.kinou.gameassist.data.model.ButtonRole
 import com.kinou.gameassist.data.model.CameraConfig
+import com.kinou.gameassist.data.model.CameraMode
 import com.kinou.gameassist.data.model.GameLayer
 import com.kinou.gameassist.data.model.GameProfile
 import com.kinou.gameassist.data.model.GameSettings
@@ -198,7 +199,17 @@ object InstantHudScanner {
             val x2 = (c.x2 / 1000f).coerceIn(x1 + 0.10f, 0.99f)
             val y1 = (c.y1 / 1000f).coerceIn(0.05f, 0.75f)
             val y2 = (c.y2 / 1000f).coerceIn(y1 + 0.12f, 0.95f)
-            CameraConfig(enabled = true, rectX1 = x1, rectY1 = y1, rectX2 = x2, rectY2 = y2)
+            CameraConfig(
+                enabled = true,
+                mode = CameraMode.AIM,
+                rectX1 = x1,
+                rectY1 = y1,
+                rectX2 = x2,
+                rectY2 = y2,
+                sensitivityX = 0.85f,
+                sensitivityY = 0.65f,
+                smoothing = 0.55f
+            )
         } else {
             CameraConfig(enabled = false)
         }

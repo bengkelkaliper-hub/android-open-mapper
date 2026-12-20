@@ -98,6 +98,7 @@ data class RecordedSession(
 
 data class AutoMapRecordingState(
     val isRecording: Boolean = false,
+    val isArmed: Boolean = false,
     val activeLayer: RecordingLayer = RecordingLayer.ON_FOOT,
     val totalStrokes: Int = 0,
     val onFootStrokes: Int = 0,
@@ -106,6 +107,7 @@ data class AutoMapRecordingState(
     val hasDrivingScreenshot: Boolean = false,
     val elapsedSeconds: Int = 0,
     val touchDeviceName: String = "",
+    val lastCapturedHint: String = "",
     val errorMessage: String? = null
 )
 

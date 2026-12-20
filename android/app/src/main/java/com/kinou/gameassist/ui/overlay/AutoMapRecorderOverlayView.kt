@@ -16,25 +16,26 @@ class AutoMapRecorderOverlayView(
     context: Context,
     private val windowManager: WindowManager,
     private val params: WindowManager.LayoutParams,
-    private val onInstantScan: (RecordingLayer) -> Unit,
-    private val onStartRecording: () -> Unit,
+    private val onArmSingleCapture: () -> Unit,
+    private val onDisarmSingleCapture: () -> Unit,
+    private val onRemoveLastCapture: () -> Unit,
     private val onSwitchLayer: (RecordingLayer) -> Unit,
-    private val onCaptureScreenshot: (RecordingLayer) -> Unit,
+    private val onInstantScan: (RecordingLayer) -> Unit,
     private val onFinish: () -> Unit,
     private val onCancel: () -> Unit
 ) : View(context) {
 
-    enum class PanelMode { QUICK_ACTION, SCANNING, RECORDING }
+    enum class PanelMode { CAPTURE_BAR, ARMED, SCANNING }
 
     private val density = resources.displayMetrics.density
-    val pillWidth = (340 * density).toInt()
-    val pillHeightQuick = (92 * density).toInt()
-    val pillHeightRec = (68 * density).toInt()
+    val pillWidth = (348 * density).toInt()
+    val pillHeightBar = (72 * density).toInt()
+    val pillHeightArmed = (54 * density).toInt()
 
-    var mode: PanelMode = PanelMode.QUICK_ACTION
+    var mode: PanelMode = PanelMode.CAPTURE_BAR
         private set
     private var scanningLabel: String = "⏳ Scanning HUD..."
-    private var state = AutoMapRecordingState(isRecording = false)
+    private var state = AutoMapRecordingState(isRecording = true)
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xEE0D131D.toInt()
@@ -43,45 +44,36 @@ class AutoMapRecorderOverlayView(
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF00F0FF.toInt()
         style = Paint.Style.STROKE
-        strokeWidth = 1.8f * density
-    }
-    private val recDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFF2255.toInt()
-        style = Paint.Style.FILL
+        strokeWidth = 2f * density
     }
     private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = 11.5f * density
+        textSize = 11f * density
         isFakeBoldText = true
-    }
-    private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFB0C4DE.toInt()
-        textSize = 10f * density
     }
     private val btnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
     private val btnStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 1.2f * density
+        strokeWidth = 1.3f * density
     }
     private val btnTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 10.5f * density
+        textSize = 11f * density
         isFakeBoldText = true
         textAlign = Paint.Align.CENTER
     }
 
-    // Quick Action hit rects
-    private val scanFootRect = RectF()
-    private val scanDriveRect = RectF()
-    private val recStartRect = RectF()
-    private val quickCancelRect = RectF()
-
-    // Recording hit rects
-    private val switchRect = RectF()
-    private val camRect = RectF()
+    // Capture bar hit rects
+    private val layerToggleRect = RectF()
+    private val plusRect = RectF()
+    private val minusRect = RectF()
+    private val aiRect = RectF()
     private val doneRect = RectF()
-    private val cancelRect = RectF()
+    private val closeRect = RectF()
+
+    // Armed mode cancel rect
+    private val disarmRect = RectF()
 
     private var downRawX = 0f
     private var downRawY = 0f
@@ -92,8 +84,8 @@ class AutoMapRecorderOverlayView(
     fun setPanelMode(newMode: PanelMode, statusText: String? = null) {
         mode = newMode
         if (statusText != null) scanningLabel = statusText
-        val targetH = if (newMode == PanelMode.QUICK_ACTION) pillHeightQuick else pillHeightRec
-        if (params.height != targetH) {
+        val targetH = if (newMode == PanelMode.CAPTURE_BAR) pillHeightBar else pillHeightArmed
+        if (params.height != targetH || params.width != pillWidth) {
             params.width = pillWidth
             params.height = targetH
             if (isAttachedToWindow) {
@@ -107,6 +99,13 @@ class AutoMapRecorderOverlayView(
 
     fun updateState(newState: AutoMapRecordingState) {
         state = newState
+        if (mode != PanelMode.SCANNING) {
+            val targetMode = if (newState.isArmed) PanelMode.ARMED else PanelMode.CAPTURE_BAR
+            if (targetMode != mode) {
+                setPanelMode(targetMode)
+                return
+            }
+        }
         postInvalidate()
     }
 
@@ -129,85 +128,80 @@ class AutoMapRecorderOverlayView(
         if (w <= 0f || h <= 0f) return
 
         val outer = RectF(1.5f * density, 1.5f * density, w - 1.5f * density, h - 1.5f * density)
+        borderPaint.color = when (mode) {
+            PanelMode.ARMED -> 0xFF00FF66.toInt()
+            PanelMode.SCANNING -> 0xFFFFAA00.toInt()
+            PanelMode.CAPTURE_BAR -> 0xFF00F0FF.toInt()
+        }
         canvas.drawRoundRect(outer, 14f * density, 14f * density, bgPaint)
         canvas.drawRoundRect(outer, 14f * density, 14f * density, borderPaint)
 
         when (mode) {
-            PanelMode.QUICK_ACTION -> drawQuickAction(canvas, w, h)
+            PanelMode.CAPTURE_BAR -> drawCaptureBar(canvas, w, h)
+            PanelMode.ARMED -> drawArmedBar(canvas, w, h)
             PanelMode.SCANNING -> drawScanning(canvas, w, h)
-            PanelMode.RECORDING -> drawRecording(canvas, w, h)
         }
     }
 
-    private fun drawQuickAction(canvas: Canvas, w: Float, h: Float) {
+    private fun drawCaptureBar(canvas: Canvas, w: Float, h: Float) {
         val pad = 8f * density
+        val layerTag = if (state.activeLayer == RecordingLayer.ON_FOOT) "ON-FOOT" else "DRIVING"
         titlePaint.color = 0xFF00F0FF.toInt()
-        canvas.drawText("⚡ AUTO-MAP HUD (1-TAP)", 12f * density, 18f * density, titlePaint)
-        titlePaint.color = Color.WHITE
+        canvas.drawText(
+            "🎯 $layerTag · Foot:${state.onFootStrokes} | Drv:${state.drivingStrokes}",
+            12f * density,
+            19f * density,
+            titlePaint
+        )
 
-        val r1Top = 26f * density
-        val r1Bot = 54f * density
-        val halfW = (w - pad * 3f) * 0.5f
-        scanFootRect.set(pad, r1Top, pad + halfW, r1Bot)
-        scanDriveRect.set(pad * 2f + halfW, r1Top, w - pad, r1Bot)
+        layerToggleRect.set(w - 102f * density, 5f * density, w - pad, 24f * density)
+        val toggleLabel = if (state.activeLayer == RecordingLayer.ON_FOOT) "-> Mobil" else "-> Jalan"
+        val toggleColor = if (state.activeLayer == RecordingLayer.ON_FOOT) 0xFFFFAA00.toInt() else 0xFF00FF66.toInt()
+        drawPillButton(canvas, layerToggleRect, toggleLabel, toggleColor, 9.5f * density)
 
-        drawPillButton(canvas, scanFootRect, "⚡ Scan On-Foot", 0xFF00FF66.toInt())
-        drawPillButton(canvas, scanDriveRect, "⚡ Scan Driving", 0xFFFFAA00.toInt())
+        // Bottom row: [ + ] [ - ] [ ⚡ AI ] [ ✓ Selesai ] [ ✖ ]
+        val rowTop = 29f * density
+        val rowBot = h - 7f * density
+        plusRect.set(pad, rowTop, 74f * density, rowBot)
+        minusRect.set(80f * density, rowTop, 142f * density, rowBot)
+        aiRect.set(148f * density, rowTop, 206f * density, rowBot)
+        doneRect.set(212f * density, rowTop, 300f * density, rowBot)
+        closeRect.set(306f * density, rowTop, w - pad, rowBot)
 
-        val r2Top = 60f * density
-        val r2Bot = h - 7f * density
-        recStartRect.set(pad, r2Top, w - 48f * density, r2Bot)
-        quickCancelRect.set(w - 42f * density, r2Top, w - pad, r2Bot)
+        drawPillButton(canvas, plusRect, "+ Rekam", 0xFF00FF66.toInt(), 11f * density)
+        drawPillButton(canvas, minusRect, "- Hapus", 0xFFFF3366.toInt(), 10.5f * density)
+        drawPillButton(canvas, aiRect, "⚡ AI", 0xFFFFAA00.toInt(), 10.5f * density)
+        drawPillButton(canvas, doneRect, "✓ Selesai", 0xFF00F0FF.toInt(), 10.5f * density)
+        drawPillButton(canvas, closeRect, "✖", 0xFF8899AA.toInt(), 11f * density)
+    }
 
-        drawPillButton(canvas, recStartRect, "⏺ Rekam Main (2-5 Menit)", 0xFF00F0FF.toInt())
-        drawPillButton(canvas, quickCancelRect, "✖", 0xFFFF3366.toInt())
+    private fun drawArmedBar(canvas: Canvas, w: Float, h: Float) {
+        val pad = 8f * density
+        btnTextPaint.color = 0xFF00FF66.toInt()
+        btnTextPaint.textSize = 11.5f * density
+        btnTextPaint.textAlign = Paint.Align.LEFT
+        val textY = h * 0.5f - (btnTextPaint.descent() + btnTextPaint.ascent()) * 0.5f
+        canvas.drawText("👆 SENTUH 1 TOMBOL DI LAYAR GAME...", 12f * density, textY, btnTextPaint)
+        btnTextPaint.textAlign = Paint.Align.CENTER
+
+        disarmRect.set(w - 72f * density, 9f * density, w - pad, h - 9f * density)
+        drawPillButton(canvas, disarmRect, "Batal", 0xFFFF3366.toInt(), 10.5f * density)
     }
 
     private fun drawScanning(canvas: Canvas, w: Float, h: Float) {
-        btnTextPaint.color = 0xFF00F0FF.toInt()
+        btnTextPaint.color = 0xFFFFAA00.toInt()
+        btnTextPaint.textSize = 11.5f * density
         val y = h * 0.5f - (btnTextPaint.descent() + btnTextPaint.ascent()) * 0.5f
         canvas.drawText(scanningLabel, w * 0.5f, y, btnTextPaint)
     }
 
-    private fun drawRecording(canvas: Canvas, w: Float, h: Float) {
-        val dotX = 14f * density
-        val dotY = 16f * density
-        canvas.drawCircle(dotX, dotY, 4.5f * density, recDotPaint)
-
-        val mins = state.elapsedSeconds / 60
-        val secs = state.elapsedSeconds % 60
-        val timeStr = String.format("%02d:%02d", mins, secs)
-        val layerLabel = if (state.activeLayer == RecordingLayer.ON_FOOT) "ON-FOOT" else "DRIVING"
-        canvas.drawText("REC $timeStr · $layerLabel", 24f * density, 20f * density, titlePaint)
-
-        val infoStr = "Tap:${state.totalStrokes} (F:${state.onFootStrokes}/D:${state.drivingStrokes})"
-        canvas.drawText(infoStr, 178f * density, 20f * density, subPaint)
-
-        val btnTop = 30f * density
-        val btnBottom = h - 8f * density
-        val pad = 8f * density
-
-        switchRect.set(pad, btnTop, 152f * density, btnBottom)
-        camRect.set(158f * density, btnTop, 198f * density, btnBottom)
-        doneRect.set(204f * density, btnTop, 290f * density, btnBottom)
-        cancelRect.set(296f * density, btnTop, w - pad, btnBottom)
-
-        val switchLabel = if (state.activeLayer == RecordingLayer.ON_FOOT) "-> Mode Mobil" else "-> Jalan Kaki"
-        val switchColor = if (state.activeLayer == RecordingLayer.ON_FOOT) 0xFFFFAA00.toInt() else 0xFF00FF66.toInt()
-        drawPillButton(canvas, switchRect, switchLabel, switchColor)
-
-        val hasShot = if (state.activeLayer == RecordingLayer.ON_FOOT) state.hasOnFootScreenshot else state.hasDrivingScreenshot
-        drawPillButton(canvas, camRect, if (hasShot) "📷✓" else "📷", 0xFF00F0FF.toInt())
-        drawPillButton(canvas, doneRect, "✓ Selesai", 0xFF00FF66.toInt())
-        drawPillButton(canvas, cancelRect, "✖", 0xFFFF3366.toInt())
-    }
-
-    private fun drawPillButton(canvas: Canvas, rect: RectF, label: String, accent: Int) {
+    private fun drawPillButton(canvas: Canvas, rect: RectF, label: String, accent: Int, textSizePx: Float) {
         btnPaint.color = 0xFF17202E.toInt()
         canvas.drawRoundRect(rect, 8f * density, 8f * density, btnPaint)
         btnStrokePaint.color = accent
         canvas.drawRoundRect(rect, 8f * density, 8f * density, btnStrokePaint)
         btnTextPaint.color = accent
+        btnTextPaint.textSize = textSizePx
         val y = rect.centerY() - (btnTextPaint.descent() + btnTextPaint.ascent()) * 0.5f
         canvas.drawText(label, rect.centerX(), y, btnTextPaint)
     }
@@ -246,22 +240,21 @@ class AutoMapRecorderOverlayView(
                 val x = event.x
                 val y = event.y
                 when (mode) {
-                    PanelMode.QUICK_ACTION -> when {
-                        scanFootRect.contains(x, y) -> onInstantScan(RecordingLayer.ON_FOOT)
-                        scanDriveRect.contains(x, y) -> onInstantScan(RecordingLayer.DRIVING)
-                        recStartRect.contains(x, y) -> onStartRecording()
-                        quickCancelRect.contains(x, y) -> onCancel()
-                    }
-                    PanelMode.SCANNING -> {}
-                    PanelMode.RECORDING -> when {
-                        switchRect.contains(x, y) -> {
+                    PanelMode.CAPTURE_BAR -> when {
+                        plusRect.contains(x, y) -> onArmSingleCapture()
+                        minusRect.contains(x, y) -> onRemoveLastCapture()
+                        layerToggleRect.contains(x, y) -> {
                             val next = if (state.activeLayer == RecordingLayer.ON_FOOT) RecordingLayer.DRIVING else RecordingLayer.ON_FOOT
                             onSwitchLayer(next)
                         }
-                        camRect.contains(x, y) -> onCaptureScreenshot(state.activeLayer)
+                        aiRect.contains(x, y) -> onInstantScan(state.activeLayer)
                         doneRect.contains(x, y) -> onFinish()
-                        cancelRect.contains(x, y) -> onCancel()
+                        closeRect.contains(x, y) -> onCancel()
                     }
+                    PanelMode.ARMED -> {
+                        if (disarmRect.contains(x, y)) onDisarmSingleCapture()
+                    }
+                    PanelMode.SCANNING -> {}
                 }
                 return true
             }

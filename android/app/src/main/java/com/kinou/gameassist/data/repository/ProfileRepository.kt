@@ -569,13 +569,16 @@ class ProfileRepository internal constructor(context: Context) {
         )
         val onFootCamera = CameraConfig(
             enabled = true,
+            mode = CameraMode.AIM,
             rectX1 = 0.48f,
             rectY1 = 0.14f,
             rectX2 = 0.96f,
             rectY2 = 0.86f,
-            sensitivityX = 1.40f,
-            sensitivityY = 1.10f,
-            deadzone = 0.08f
+            sensitivityX = 0.85f,
+            sensitivityY = 0.65f,
+            deadzone = 0.08f,
+            smoothing = 0.55f,
+            responseCurve = ResponseCurve.DYNAMIC
         )
         val onFootButtons = mutableListOf(
             ButtonConfig("pb_fire", "Fire", "BUTTON_R2", -0.18f, -0.28f, 0.055f, ButtonMode.HOLD, ButtonRole.FIRE, anchor = "BOTTOM_RIGHT"),

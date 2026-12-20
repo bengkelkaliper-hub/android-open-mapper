@@ -769,6 +769,8 @@ class OverlayService : LifecycleService() {
         super.onDestroy()
     }
 
+    private var autoMapActiveLayer: RecordingLayer = RecordingLayer.ON_FOOT
+
     private fun openAutoMapPanel(
         profileName: String,
         packageName: String,
@@ -778,9 +780,22 @@ class OverlayService : LifecycleService() {
         updateScreenMetrics()
         autoMapProfileName = profileName
         autoMapPackageName = packageName
+        autoMapActiveLayer = RecordingLayer.ON_FOOT
 
         engine.setInjectionSuspended(true)
         edgeHandleView?.visibility = View.GONE
+
+        val recorder = TouchEvdevRecorder(
+            context = this,
+            scope = lifecycleScope,
+            screenWidth = injector.screenWidth,
+            screenHeight = injector.screenHeight,
+            safeLeft = injector.safeLeftPx,
+            safeTop = injector.safeTopPx,
+            safeRight = injector.safeRightPx,
+            safeBottom = injector.safeBottomPx
+        )
+        autoMapRecorder = recorder
 
         val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -804,25 +819,29 @@ class OverlayService : LifecycleService() {
             context = this,
             windowManager = windowManager,
             params = params,
-            onInstantScan = { targetLayer ->
-                runInstantHudScan(targetLayer)
+            onArmSingleCapture = {
+                recorder.armSingleCapture()
+                hapticManager.playProfileSwitchHaptic()
             },
-            onStartRecording = {
-                beginEvdevRecording()
+            onDisarmSingleCapture = {
+                recorder.disarmSingleCapture()
+            },
+            onRemoveLastCapture = {
+                val removed = recorder.removeLastCaptured(autoMapActiveLayer)
+                val msg = if (removed) "Tombol terakhir (${autoMapActiveLayer.name}) dihapus" else "Belum ada tombol di layer ini"
+                android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
             },
             onSwitchLayer = { newLayer ->
-                val rec = autoMapRecorder ?: return@AutoMapRecorderOverlayView
-                rec.switchLayer(newLayer)
+                autoMapActiveLayer = newLayer
+                recorder.switchLayer(newLayer)
                 mainHandler.postDelayed({
-                    if (autoMapRecorder === rec) {
-                        captureCleanRecordingScreenshot(rec, newLayer)
+                    if (autoMapRecorder === recorder) {
+                        captureCleanRecordingScreenshot(recorder, newLayer)
                     }
-                }, 1200L)
+                }, 900L)
             },
-            onCaptureScreenshot = { layer ->
-                val rec = autoMapRecorder ?: return@AutoMapRecorderOverlayView
-                captureCleanRecordingScreenshot(rec, layer)
-                android.widget.Toast.makeText(this, "Screenshot ${layer.name} diambil", android.widget.Toast.LENGTH_SHORT).show()
+            onInstantScan = { targetLayer ->
+                runInstantHudScan(targetLayer)
             },
             onFinish = {
                 finishAutoMapRecording()
@@ -833,7 +852,7 @@ class OverlayService : LifecycleService() {
             }
         )
         params.width = overlay.pillWidth
-        params.height = if (startRecordingImmediately) overlay.pillHeightRec else overlay.pillHeightQuick
+        params.height = overlay.pillHeightBar
 
         try {
             windowManager.addView(overlay, params)
@@ -845,26 +864,21 @@ class OverlayService : LifecycleService() {
             return
         }
 
-        if (startRecordingImmediately) {
-            beginEvdevRecording()
-        }
-    }
-
-    private fun beginEvdevRecording() {
-        if (autoMapRecorder != null) return
-        val recorder = TouchEvdevRecorder(
-            context = this,
-            scope = lifecycleScope,
-            screenWidth = injector.screenWidth,
-            screenHeight = injector.screenHeight,
-            safeLeft = injector.safeLeftPx,
-            safeTop = injector.safeTopPx,
-            safeRight = injector.safeRightPx,
-            safeBottom = injector.safeBottomPx
+        recorder.startSingleCaptureSession(
+            exclusionProvider = {
+                autoMapOverlayView?.currentNormalizedRect(injector.screenWidth, injector.screenHeight)
+            },
+            onCaptured = { _, layerTotal ->
+                mainHandler.post {
+                    hapticManager.playProfileSwitchHaptic()
+                    android.widget.Toast.makeText(
+                        this@OverlayService,
+                        "✓ Tombol #$layerTotal (${autoMapActiveLayer.name}) direkam!",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
         )
-        autoMapRecorder = recorder
-        recorder.start()
-        autoMapOverlayView?.setPanelMode(AutoMapRecorderOverlayView.PanelMode.RECORDING)
 
         autoMapStateJob = lifecycleScope.launch {
             recorder.state.collect { st ->
@@ -872,11 +886,12 @@ class OverlayService : LifecycleService() {
             }
         }
 
+        // Capture initial ON_FOOT screenshot quietly in background
         mainHandler.postDelayed({
             if (autoMapRecorder === recorder) {
                 captureCleanRecordingScreenshot(recorder, RecordingLayer.ON_FOOT)
             }
-        }, 2500L)
+        }, 2000L)
     }
 
     private fun captureCleanRecordingScreenshot(recorder: TouchEvdevRecorder, layer: RecordingLayer) {
@@ -985,8 +1000,9 @@ class OverlayService : LifecycleService() {
         engine.setInjectionSuspended(false)
 
         lifecycleScope.launch(Dispatchers.Default) {
+            val fgPkg = TouchEvdevRecorder.detectForegroundPackage() ?: autoMapPackageName
             val session = recorder.stop(excluded)
-            val generated = PlayToLearnAnalyzer.analyze(session, autoMapProfileName, autoMapPackageName)
+            val generated = PlayToLearnAnalyzer.analyzeExplicitCaptures(session, autoMapProfileName, fgPkg)
             AutoMapSessionHolder.publish(AutoMapPendingResult(generated, session))
             withContext(Dispatchers.Main) {
                 val appIntent = Intent(this@OverlayService, MainActivity::class.java).apply {

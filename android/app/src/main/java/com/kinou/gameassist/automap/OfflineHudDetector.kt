@@ -6,6 +6,7 @@ import com.kinou.gameassist.data.model.ButtonConfig
 import com.kinou.gameassist.data.model.ButtonMode
 import com.kinou.gameassist.data.model.ButtonRole
 import com.kinou.gameassist.data.model.CameraConfig
+import com.kinou.gameassist.data.model.CameraMode
 import com.kinou.gameassist.data.model.JoystickConfig
 import com.kinou.gameassist.engine.SafeAreaCoordResolver
 import java.io.File
@@ -118,10 +119,14 @@ object OfflineHudDetector {
         val cameraConfig = if (targetLayer == RecordingLayer.ON_FOOT) {
             CameraConfig(
                 enabled = true,
+                mode = CameraMode.AIM,
                 rectX1 = 0.48f,
                 rectY1 = 0.14f,
                 rectX2 = 0.96f,
-                rectY2 = 0.86f
+                rectY2 = 0.86f,
+                sensitivityX = 0.85f,
+                sensitivityY = 0.65f,
+                smoothing = 0.55f
             )
         } else {
             CameraConfig(enabled = false)

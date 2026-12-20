@@ -15,7 +15,8 @@ enum class ResponseCurve {
 @Serializable
 enum class CameraMode {
     @SerialName("swipe") SWIPE,
-    @SerialName("joystick") JOYSTICK
+    @SerialName("joystick") JOYSTICK,
+    @SerialName("aim") AIM
 }
 
 @Serializable
@@ -115,6 +116,6 @@ data class CameraConfig(
     @SerialName("gyro_smoothing")
     var gyroSmoothing: Float = 0.3f
 ) {
-    /** Gyro aim drives the swipe camera; in joystick mode the right stick owns the camera contact. */
-    val gyroApplies: Boolean get() = enabled && gyroEnabled && mode == CameraMode.SWIPE
+    /** Gyro aim drives the swipe/aim camera; in joystick mode the right stick owns the camera contact. */
+    val gyroApplies: Boolean get() = enabled && gyroEnabled && (mode == CameraMode.SWIPE || mode == CameraMode.AIM)
 }

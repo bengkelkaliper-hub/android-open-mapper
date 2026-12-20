@@ -57,7 +57,15 @@ fun ProfileEditScreen(
     BackHandler { onBack() }
 
     // Sauvegarde auto : le contenu déplacé appelle onSave() après chaque modification.
-    val onSave: () -> Unit = { onSaveProfile(profile) }
+    val onSave: () -> Unit = {
+        if (profile.layers.isNotEmpty()) {
+            val defLayer = profile.layers.firstOrNull { it.id == (profile.defaultLayerId ?: "on_foot") }
+                ?: profile.layers[0]
+            defLayer.camera = profile.camera.copy()
+            defLayer.joystick = profile.joystick.copy()
+        }
+        onSaveProfile(profile)
+    }
 
     // Sub-tab selection state (0 = Caméra, 1 = Déplacement, 2 = Touches, 3 = Haptique)
     var selectedTab by remember(profile.id) { mutableIntStateOf(0) }
@@ -287,6 +295,7 @@ fun ProfileEditScreen(
                         ) {
                             listOf(
                                 CameraMode.SWIPE to stringResource(R.string.right_stick_mode_swipe),
+                                CameraMode.AIM to "Aim (Mantis)",
                                 CameraMode.JOYSTICK to stringResource(R.string.right_stick_mode_joystick)
                             ).forEach { (m, title) ->
                                 val active = cameraMode == m
@@ -311,6 +320,13 @@ fun ProfileEditScreen(
                                     )
                                 }
                             }
+                        }
+                        if (cameraMode == CameraMode.AIM) {
+                            Text(
+                                "Mode Aim halus ala Mantis/GameSir: respons lembut, tanpa lonjakan liar, recenter 1 jari bersih.",
+                                color = NeonGreen,
+                                fontSize = 11.sp
+                            )
                         }
                         if (cameraMode == CameraMode.JOYSTICK) {
                             Text(stringResource(R.string.right_stick_joystick_desc), color = TextSecondary, fontSize = 11.sp)

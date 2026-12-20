@@ -37,6 +37,7 @@ class CameraProcessor(
 
     @Volatile private var prevSmoothDx = 0.0f
     @Volatile private var prevSmoothDy = 0.0f
+    @Volatile private var aimRecenterGapFrames = 0
 
     /** [gyroDx]/[gyroDy] are extra pixels of camera movement from the controller gyro this frame. */
     fun process(
@@ -58,6 +59,10 @@ class CameraProcessor(
         }
         if (cfg.mode == CameraMode.JOYSTICK) {
             processJoystick(rx, ry, cfg)
+            return
+        }
+        if (cfg.mode == CameraMode.AIM) {
+            processSmoothAim(rx, ry, cfg, isAiming, isFiring, gyroDx, gyroDy)
             return
         }
 
@@ -197,6 +202,109 @@ class CameraProcessor(
     }
 
     /**
+     * Mantis Gamepad Pro / GameSir / ShootingPlus V3 style smooth camera aiming:
+     * calmer base step, progressive curve without sudden flick spikes, silky EMA smoothing,
+     * per-frame speed cap, and clean single-pointer lift-gap-recenter (no dual-pointer handoff).
+     */
+    private fun processSmoothAim(
+        rx: Float, ry: Float, cfg: CameraConfig,
+        isAiming: Boolean, isFiring: Boolean,
+        gyroDx: Float, gyroDy: Float
+    ) {
+        val screenW = injector.screenWidth
+        val screenH = injector.screenHeight
+        val x1 = cfg.rectX1 * screenW
+        val y1 = cfg.rectY1 * screenH
+        val x2 = cfg.rectX2 * screenW
+        val y2 = cfg.rectY2 * screenH
+        val origX = (x1 + x2) / 2.0f
+        val origY = (y1 + y2) / 2.0f
+
+        val mag = hypot(rx, ry)
+        val innerDeadzone = cfg.deadzone
+        val outerDeadzone = cfg.outerDeadzone.coerceIn(innerDeadzone + 0.05f, 1.0f)
+
+        val baseStep = screenW * 0.0022f
+        val isRecoilActive = cfg.antiRecoilEnabled && isFiring && (!cfg.antiRecoilAdsOnly || isAiming)
+        val recoilDy = if (isRecoilActive) {
+            cfg.antiRecoilSpeed.coerceIn(0.0f, 20.0f) * (baseStep * 0.025f)
+        } else {
+            0.0f
+        }
+        val gyroActive = gyroDx != 0f || gyroDy != 0f
+
+        if (mag > innerDeadzone || recoilDy > 0f || gyroActive) {
+            val adsFactor = if (cfg.adsSensitivityEnabled && isAiming) cfg.adsSensitivityMultiplier.coerceIn(0.05f, 3.0f) else 1.0f
+            var targetDx = gyroDx * adsFactor
+            var targetDy = recoilDy + gyroDy * adsFactor
+
+            if (mag > innerDeadzone) {
+                val normMag = ((mag - innerDeadzone) / (outerDeadzone - innerDeadzone)).coerceIn(0f, 1f)
+                val rawDirX = rx / mag
+                val rawDirY = ry / mag
+                val dirX = if (cfg.invertX) -rawDirX else rawDirX
+                val dirY = if (cfg.invertY) -rawDirY else rawDirY
+
+                val curved = 0.20f * normMag + 0.80f * normMag.pow(2.1f)
+                targetDx += dirX * curved * cfg.sensitivityX * adsFactor * baseStep
+                targetDy += dirY * curved * cfg.sensitivityY * adsFactor * baseStep
+            }
+
+            val effectiveSmoothing = cfg.smoothing.coerceIn(0.45f, 0.85f)
+            val alpha = 1.0f - effectiveSmoothing
+            var smoothDx = alpha * targetDx + (1.0f - alpha) * prevSmoothDx
+            var smoothDy = alpha * targetDy + (1.0f - alpha) * prevSmoothDy
+            prevSmoothDx = smoothDx
+            prevSmoothDy = smoothDy
+
+            val maxCap = minOf(cfg.maxStepPixels.coerceAtLeast(4f), screenW * 0.012f)
+            val stepMag = hypot(smoothDx, smoothDy)
+            if (stepMag > maxCap) {
+                val scale = maxCap / stepMag
+                smoothDx *= scale
+                smoothDy *= scale
+            }
+
+            synchronized(this) {
+                if (config.mode != CameraMode.AIM) return
+                if (aimRecenterGapFrames > 0) {
+                    aimRecenterGapFrames--
+                    return
+                }
+                if (!isActive) {
+                    activePointerId = POINTER_CAM_A
+                    currentX = origX
+                    currentY = origY
+                    injector.touchDown(activePointerId, currentX, currentY)
+                    isActive = true
+                }
+
+                currentX += smoothDx
+                currentY += smoothDy
+
+                val marginX = (x2 - x1) * 0.10f
+                val marginY = (y2 - y1) * 0.10f
+                val hitBorder = (currentX <= x1 + marginX || currentX >= x2 - marginX ||
+                                 currentY <= y1 + marginY || currentY >= y2 - marginY)
+                if (hitBorder) {
+                    injector.touchUp(activePointerId, currentX, currentY)
+                    isActive = false
+                    aimRecenterGapFrames = 1
+                } else {
+                    injector.touchMove(activePointerId, currentX, currentY)
+                }
+            }
+        } else {
+            prevSmoothDx = 0.0f
+            prevSmoothDy = 0.0f
+            aimRecenterGapFrames = 0
+            if (isActive) {
+                release()
+            }
+        }
+    }
+
+    /**
      * Right stick as a second joystick (twin-stick games): press the center of the camera zone,
      * hold the finger at stick direction x deflection x radius, lift when the stick is centered.
      */
@@ -218,23 +326,34 @@ class CameraProcessor(
         val normMag = ((mag - innerDeadzone) / (outerDeadzone - innerDeadzone)).coerceIn(0f, 1f)
         val dirX = if (cfg.invertX) -rx / mag else rx / mag
         val dirY = if (cfg.invertY) -ry / mag else ry / mag
+        val targetX = centerX + dirX * normMag * radiusPx
+        val targetY = centerY + dirY * normMag * radiusPx
 
         // Same lock as release(): a concurrent reset can't strand the finger between down and move
         synchronized(this) {
             if (config.mode != CameraMode.JOYSTICK) return
             if (!isActive) {
                 activePointerId = POINTER_CAM_A
+                currentX = centerX
+                currentY = centerY
                 injector.touchDown(activePointerId, centerX, centerY)
                 isActive = true
             }
-            currentX = centerX + dirX * normMag * radiusPx
-            currentY = centerY + dirY * normMag * radiusPx
+            if (cfg.smoothing > 0f) {
+                val alpha = 1f - cfg.smoothing.coerceIn(0f, 0.85f)
+                currentX += (targetX - currentX) * alpha
+                currentY += (targetY - currentY) * alpha
+            } else {
+                currentX = targetX
+                currentY = targetY
+            }
             injector.touchMove(activePointerId, currentX, currentY)
         }
     }
 
     fun release() {
         synchronized(this) {
+            aimRecenterGapFrames = 0
             if (isActive) {
                 injector.touchUp(activePointerId, currentX, currentY)
                 isActive = false

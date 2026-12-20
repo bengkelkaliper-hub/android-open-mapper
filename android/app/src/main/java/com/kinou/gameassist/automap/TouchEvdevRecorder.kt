@@ -118,6 +118,12 @@ class TouchEvdevRecorder(
     @Volatile private var timerJob: Job? = null
     @Volatile private var touchSpec: TouchDeviceSpec? = null
 
+    // Single-touch + / - capture mode
+    @Volatile private var singleCaptureOnly: Boolean = false
+    @Volatile private var isArmed: Boolean = false
+    @Volatile private var exclusionRectProvider: (() -> ExclusionRect?)? = null
+    @Volatile private var onSingleCaptureDone: ((TouchStroke, Int) -> Unit)? = null
+
     private class ActiveSlot {
         var trackingId: Int = -1
         var rawX: Int = -1
@@ -134,6 +140,51 @@ class TouchEvdevRecorder(
     private var singleTouchDown = false
 
     fun start(): Boolean {
+        singleCaptureOnly = false
+        isArmed = false
+        exclusionRectProvider = null
+        onSingleCaptureDone = null
+        return startInternal()
+    }
+
+    fun startSingleCaptureSession(
+        exclusionProvider: () -> ExclusionRect?,
+        onCaptured: (TouchStroke, Int) -> Unit
+    ): Boolean {
+        singleCaptureOnly = true
+        isArmed = false
+        exclusionRectProvider = exclusionProvider
+        onSingleCaptureDone = onCaptured
+        return startInternal()
+    }
+
+    fun armSingleCapture() {
+        if (!isRecording.get()) return
+        isArmed = true
+        _state.value = _state.value.copy(isArmed = true)
+    }
+
+    fun disarmSingleCapture() {
+        isArmed = false
+        _state.value = _state.value.copy(isArmed = false)
+    }
+
+    fun removeLastCaptured(layer: RecordingLayer): Boolean {
+        val idx = completedStrokes.indexOfLast { it.layer == layer }
+        if (idx < 0) return false
+        completedStrokes.removeAt(idx)
+        val onFootCount = completedStrokes.count { it.layer == RecordingLayer.ON_FOOT }
+        val drivingCount = completedStrokes.count { it.layer == RecordingLayer.DRIVING }
+        _state.value = _state.value.copy(
+            totalStrokes = completedStrokes.size,
+            onFootStrokes = onFootCount,
+            drivingStrokes = drivingCount,
+            lastCapturedHint = "Dihapus 1 tombol (${layer.name})"
+        )
+        return true
+    }
+
+    private fun startInternal(): Boolean {
         if (!isRecording.compareAndSet(false, true)) return false
 
         completedStrokes.clear()
@@ -144,7 +195,7 @@ class TouchEvdevRecorder(
         resetSlots()
 
         val startTimeMs = System.currentTimeMillis()
-        _state.value = AutoMapRecordingState(isRecording = true, activeLayer = RecordingLayer.ON_FOOT)
+        _state.value = AutoMapRecordingState(isRecording = true, isArmed = isArmed, activeLayer = RecordingLayer.ON_FOOT)
 
         timerJob = scope.launch(Dispatchers.Default) {
             while (isActive && isRecording.get()) {
@@ -351,6 +402,37 @@ class TouchEvdevRecorder(
                 layer = slot.strokeLayer,
                 samples = slot.samples.toList()
             )
+            if (singleCaptureOnly) {
+                if (!isArmed) {
+                    slot.samples.clear()
+                    slot.dirty = false
+                    return
+                }
+                val excl = exclusionRectProvider?.invoke()
+                if (excl != null && excl.contains(stroke.startX, stroke.startY)) {
+                    // Touch landed on the floating bar itself: keep armed for the real game button
+                    slot.samples.clear()
+                    slot.dirty = false
+                    return
+                }
+                isArmed = false
+                completedStrokes.add(stroke)
+                val onFootCount = completedStrokes.count { it.layer == RecordingLayer.ON_FOOT }
+                val drivingCount = completedStrokes.count { it.layer == RecordingLayer.DRIVING }
+                val layerTotal = if (stroke.layer == RecordingLayer.ON_FOOT) onFootCount else drivingCount
+                _state.value = _state.value.copy(
+                    isArmed = false,
+                    totalStrokes = completedStrokes.size,
+                    onFootStrokes = onFootCount,
+                    drivingStrokes = drivingCount,
+                    lastCapturedHint = "#$layerTotal (${stroke.layer.name})"
+                )
+                onSingleCaptureDone?.invoke(stroke, layerTotal)
+                slot.samples.clear()
+                slot.dirty = false
+                return
+            }
+
             completedStrokes.add(stroke)
             val onFootCount = completedStrokes.count { it.layer == RecordingLayer.ON_FOOT }
             val drivingCount = completedStrokes.count { it.layer == RecordingLayer.DRIVING }
