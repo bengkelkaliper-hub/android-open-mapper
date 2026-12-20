@@ -53,8 +53,8 @@ fun AutoMapReviewScreen(
     var modelInput by remember { mutableStateOf(AiSettingsStore.getModel(context)) }
     var showApiKey by remember { mutableStateOf(false) }
 
-    var profileName by remember { mutableStateOf("Auto-Map Game") }
-    var packageName by remember { mutableStateOf("net.apex_designs.payback2") }
+    var profileName by remember { mutableStateOf("Payback 3 (Auto-Map)") }
+    var packageName by remember { mutableStateOf("net.apex_designs.pb3") }
 
     // Editable draft copy when a recording is available
     var draftProfile by remember(pendingResult) {
@@ -97,9 +97,18 @@ fun AutoMapReviewScreen(
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Fase 2: Rekam Main (100% Offline via Shizuku)", color = NeonCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("Mode 1: 1-Tap Instant Auto-Map (3 Detik)", color = NeonCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Text(
-                            "Mainkan game 2-5 menit pakai sentuhan jari seperti biasa. OpenMapper merekam tap, hold, joystick, kamera, fixed swipe, dan 2-layer kendaraan secara otomatis.",
+                            "Buka Payback 3 -> tarik handle OpenMapper -> ketuk 'Auto-Map (Rekam)' -> pilih '⚡ Scan On-Foot' atau '⚡ Scan Driving'. Tombol, joystick & layer langsung terbentuk di atas layar!",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+
+                        HorizontalDivider(color = DarkCardBorder)
+
+                        Text("Mode 2: Rekam Main (Play-to-Learn)", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(
+                            "Atau rekam sentuhan jari 2-5 menit saat bermain: OpenMapper otomatis memetakan tap, hold, joystick, kamera, fixed swipe, dan 2-layer kendaraan.",
                             color = TextSecondary,
                             fontSize = 12.sp
                         )
@@ -124,8 +133,9 @@ fun AutoMapReviewScreen(
                             onClick = {
                                 val intent = Intent(context, OverlayService::class.java).apply {
                                     action = OverlayService.ACTION_START_AUTOMAP
-                                    putExtra(OverlayService.EXTRA_AUTOMAP_NAME, profileName.ifBlank { "Auto-Map Game" })
-                                    putExtra(OverlayService.EXTRA_AUTOMAP_PKG, packageName.ifBlank { "com.game.app" })
+                                    putExtra(OverlayService.EXTRA_AUTOMAP_NAME, profileName.ifBlank { "Payback 3 (Auto-Map)" })
+                                    putExtra(OverlayService.EXTRA_AUTOMAP_PKG, packageName.ifBlank { "net.apex_designs.pb3" })
+                                    putExtra(OverlayService.EXTRA_AUTOMAP_START_RECORDING, false)
                                 }
                                 ContextCompat.startForegroundService(context, intent)
                                 val launchIntent = runCatching {

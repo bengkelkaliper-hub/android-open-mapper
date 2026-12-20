@@ -580,8 +580,9 @@ class ProfileRepository internal constructor(context: Context) {
         val onFootButtons = mutableListOf(
             ButtonConfig("pb_fire", "Fire", "BUTTON_R2", -0.18f, -0.28f, 0.055f, ButtonMode.HOLD, ButtonRole.FIRE, anchor = "BOTTOM_RIGHT"),
             ButtonConfig("pb_jump", "Jump", "BUTTON_A", -0.12f, -0.45f, 0.045f, ButtonMode.TAP, ButtonRole.NORMAL, anchor = "BOTTOM_RIGHT"),
+            ButtonConfig("pb_alt", "Grenade / Alt", "BUTTON_R1", -0.28f, -0.40f, 0.045f, ButtonMode.HOLD, ButtonRole.NORMAL, anchor = "BOTTOM_RIGHT"),
             ButtonConfig("pb_enter_car", "Enter Vehicle", "BUTTON_Y", -0.22f, 0.20f, 0.045f, ButtonMode.TAP, ButtonRole.NORMAL, anchor = "TOP_RIGHT", switchToLayerId = "driving", switchLayerDelayMs = 120L),
-            ButtonConfig("pb_weapon_next", "Next Weapon", "BUTTON_R1", -0.18f, 0.14f, 0.042f, ButtonMode.TAP, ButtonRole.NORMAL, anchor = "TOP_RIGHT", swipeEndX = -0.06f, swipeEndY = 0.14f, swipeDurationMs = 95L, swipeHoldEndMs = 16L)
+            ButtonConfig("pb_weapon_next", "Next Weapon", "BUTTON_L1", -0.18f, 0.14f, 0.042f, ButtonMode.TAP, ButtonRole.NORMAL, anchor = "TOP_RIGHT", swipeEndX = -0.06f, swipeEndY = 0.14f, swipeDurationMs = 95L, swipeHoldEndMs = 16L)
         )
         val drivingJoystick = JoystickConfig(
             enabled = true,
@@ -603,12 +604,13 @@ class ProfileRepository internal constructor(context: Context) {
             ButtonConfig("pb_gas", "Gas", "BUTTON_R2", -0.16f, -0.22f, 0.055f, ButtonMode.HOLD, ButtonRole.NORMAL, anchor = "BOTTOM_RIGHT"),
             ButtonConfig("pb_brake", "Brake / Reverse", "BUTTON_L2", -0.34f, -0.22f, 0.050f, ButtonMode.HOLD, ButtonRole.NORMAL, anchor = "BOTTOM_RIGHT"),
             ButtonConfig("pb_handbrake", "Handbrake", "BUTTON_A", -0.16f, -0.42f, 0.045f, ButtonMode.HOLD, ButtonRole.NORMAL, anchor = "BOTTOM_RIGHT"),
+            ButtonConfig("pb_boost", "Fire / Nitro", "BUTTON_R1", -0.30f, -0.42f, 0.045f, ButtonMode.HOLD, ButtonRole.NORMAL, anchor = "BOTTOM_RIGHT"),
             ButtonConfig("pb_exit_car", "Exit Vehicle", "BUTTON_Y", -0.22f, 0.20f, 0.045f, ButtonMode.TAP, ButtonRole.NORMAL, anchor = "TOP_RIGHT", switchToLayerId = "on_foot", switchLayerDelayMs = 120L)
         )
         val profile = GameProfile(
             id = "profile_payback3_${UUID.randomUUID().toString().take(6)}",
             name = "Payback 3 (2-Layer + PWM)",
-            packageName = "net.apex_designs.payback2",
+            packageName = "net.apex_designs.pb3",
             description = "2-Layer (On-Foot <-> Driving), Multi-Ratio Anchor, PWM Steering & Fixed Swipe.",
             joystick = onFootJoystick.copy(),
             camera = onFootCamera.copy(),

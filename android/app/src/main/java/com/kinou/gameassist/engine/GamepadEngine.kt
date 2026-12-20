@@ -164,6 +164,7 @@ class GamepadEngine(
     private val lifecycleLock = Any()
     var onHotSwitchProfile: ((forward: Boolean) -> Unit)? = null
     var onTacticalToggle: ((event: TacticalEvent) -> Unit)? = null
+    var onLayerSwitched: ((layerName: String) -> Unit)? = null
     @Volatile private var isSelectHeld = false
 
     // Mode curseur (L3+R3) : le stick déplace un curseur, A tape à sa position, B quitte,
@@ -279,6 +280,21 @@ class GamepadEngine(
                     buttonProcessor.onButtonUp("BUTTON_START")
                     onHotSwitchProfile?.invoke(false)
                     return
+                }
+                "BUTTON_Y" -> {
+                    val layers = currentProfile?.layers
+                    if (layers != null && layers.size > 1) {
+                        selectUsedInCombo = true
+                        buttonProcessor.onButtonUp("BUTTON_SELECT")
+                        buttonProcessor.onButtonUp("BUTTON_BACK")
+                        buttonProcessor.onButtonUp("BUTTON_START")
+                        val curIdx = layers.indexOfFirst { it.id == activeLayerId }.coerceAtLeast(0)
+                        val nextLayer = layers[(curIdx + 1) % layers.size]
+                        pendingLayerId = nextLayer.id
+                        pendingLayerAtNanos = System.nanoTime()
+                        pendingLayerTriggerKey = "BUTTON_Y"
+                        return
+                    }
                 }
             }
         }
@@ -619,6 +635,7 @@ class GamepadEngine(
                                 cameraProcessor.config = targetLayer.camera.copy()
                                 buttonProcessor.updateButtons(targetLayer.buttons)
                                 hapticManager?.playProfileSwitchHaptic()
+                                onLayerSwitched?.invoke(targetLayer.name)
                             }
                         }
                         buttonProcessor.processPendingTaps(nowNanos)

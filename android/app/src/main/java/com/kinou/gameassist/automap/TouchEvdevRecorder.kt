@@ -40,6 +40,64 @@ class TouchEvdevRecorder(
         private const val BTN_TOUCH = 0x014a
         private const val SYN_REPORT = 0x0000
         private const val SYN_MT_REPORT = 0x0002
+
+        private val FOCUS_PKG_REGEX = Regex("""u0\s+([a-zA-Z0-9_.]+)/""")
+        private val IGNORED_PACKAGES = setOf(
+            "com.kinou.gameassist",
+            "com.android.systemui",
+            "com.miui.home",
+            "com.google.android.apps.nexuslauncher",
+            "com.android.launcher3",
+            "com.sec.android.app.launcher"
+        )
+
+        fun parseForegroundPackage(dumpsysOutput: String): String? {
+            if (dumpsysOutput.isBlank()) return null
+            val lines = dumpsysOutput.lineSequence()
+                .filter { it.contains("mCurrentFocus") || it.contains("mFocusedApp") }
+                .toList()
+            for (line in lines) {
+                val pkg = FOCUS_PKG_REGEX.find(line)?.groupValues?.get(1) ?: continue
+                if (pkg !in IGNORED_PACKAGES && !pkg.contains("launcher", ignoreCase = true)) {
+                    return pkg
+                }
+            }
+            return null
+        }
+
+        fun detectForegroundPackage(): String? {
+            val out = runShizukuCommandBytes(arrayOf("dumpsys", "window"), 2000L)
+                ?.toString(Charsets.UTF_8) ?: return null
+            return parseForegroundPackage(out)
+        }
+
+        fun captureCleanScreenshotFile(context: Context, fileName: String): File? {
+            val procBytes = runShizukuCommandBytes(arrayOf("screencap", "-p"), 5000L) ?: return null
+            if (procBytes.size <= 512) return null
+            val dir = File(context.cacheDir, "automap").apply { mkdirs() }
+            val outFile = File(dir, fileName)
+            FileOutputStream(outFile).use { it.write(procBytes) }
+            return outFile
+        }
+
+        private fun runShizukuCommandBytes(cmd: Array<String>, timeoutMs: Long): ByteArray? {
+            val proc = LinuxInputReader.spawnShizukuProcess(cmd) ?: return null
+            val out = ByteArrayOutputStream()
+            val t = Thread({
+                try {
+                    proc.inputStream.copyTo(out)
+                } catch (_: Exception) {}
+            }, "AutoMapStaticCmd").apply { isDaemon = true; start() }
+            t.join(timeoutMs)
+            try { proc.inputStream.close() } catch (_: Exception) {}
+            try { proc.outputStream.close() } catch (_: Exception) {}
+            try { proc.errorStream.close() } catch (_: Exception) {}
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) proc.destroyForcibly()
+                else proc.destroy()
+            } catch (_: Exception) {}
+            return if (t.isAlive) null else out.toByteArray()
+        }
     }
 
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -336,12 +394,10 @@ class TouchEvdevRecorder(
 
     private fun currentDisplayRotation(): Int {
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                context.display?.rotation ?: Surface.ROTATION_0
-            } else {
-                @Suppress("DEPRECATION")
-                windowManager.defaultDisplay.rotation
-            }
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
+            @Suppress("DEPRECATION")
+            dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation
+                ?: windowManager.defaultDisplay.rotation
         } catch (_: Exception) {
             Surface.ROTATION_0
         }

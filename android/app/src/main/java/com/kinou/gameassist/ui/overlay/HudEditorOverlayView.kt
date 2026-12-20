@@ -54,6 +54,44 @@ class HudEditorOverlayView(
 
     // Selection & Drag State
     // selectedItem can be ButtonConfig, "JOYSTICK", "CAMERA", or null
+    private var activeLayerIndex = 0
+
+    init {
+        if (profile.layers.isNotEmpty()) {
+            val defaultIdx = profile.layers.indexOfFirst { it.id == profile.defaultLayerId }.coerceAtLeast(0)
+            loadLayerIntoWorkingProfile(defaultIdx)
+        }
+    }
+
+    private fun loadLayerIntoWorkingProfile(index: Int) {
+        if (index !in profile.layers.indices) return
+        activeLayerIndex = index
+        val layer = profile.layers[index]
+        profile.joystick = layer.joystick.copy()
+        profile.camera = layer.camera.copy()
+        profile.buttons = layer.buttons.map { it.copy() }.toMutableList()
+    }
+
+    private fun flushWorkingProfileIntoActiveLayer() {
+        if (activeLayerIndex !in profile.layers.indices) return
+        val layer = profile.layers[activeLayerIndex]
+        layer.joystick = profile.joystick.copy()
+        layer.camera = profile.camera.copy()
+        layer.buttons = profile.buttons.map { it.copy() }.toMutableList()
+    }
+
+    private fun switchActiveLayer() {
+        if (profile.layers.size <= 1) return
+        flushWorkingProfileIntoActiveLayer()
+        val nextIdx = (activeLayerIndex + 1) % profile.layers.size
+        loadLayerIntoWorkingProfile(nextIdx)
+        selectedItem = null
+        draggedItem = null
+        openMenu = EditorMenu.NONE
+        performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        invalidate()
+    }
+
     var selectedItem: Any? = null
     val selectedButton: ButtonConfig? get() = selectedItem as? ButtonConfig
     val isJoystickSelected: Boolean get() = selectedItem == "JOYSTICK"
@@ -336,6 +374,7 @@ class HudEditorOverlayView(
     var isTopBarHidden = false
     internal val btnCloseRect = RectF() // internal: read by the e2e tests
     internal val btnSaveRect = RectF()
+    internal val btnLayerRect = RectF()
     private val btnHideRect = RectF()
     private val btnStrafeRect = RectF()
     private val btnRecoilRect = RectF()
@@ -747,6 +786,16 @@ class HudEditorOverlayView(
             context.getString(R.string.overlay_btn_save),
             84f, 14.5f, 0xFF00FF66.toInt(), Color.BLACK, null, btnSaveRect
         )
+
+        if (profile.layers.size > 1) {
+            val layerName = profile.layers.getOrNull(activeLayerIndex)?.name ?: "Layer"
+            buttons += spec(
+                "Layer: $layerName ⇄",
+                116f, 13.5f, 0xFF1E2838.toInt(), 0xFF00FF66.toInt(), 0xFF00FF66.toInt(), btnLayerRect
+            )
+        } else {
+            btnLayerRect.setEmpty()
+        }
 
         val strafeActive = profile.joystick.jiggleStrafe
         buttons += spec(
@@ -1260,7 +1309,21 @@ class HudEditorOverlayView(
                     // 💾 Sauvegarder
                     if (btnSaveRect.contains(tx, ty)) {
                         performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        if (profile.layers.isNotEmpty()) {
+                            flushWorkingProfileIntoActiveLayer()
+                            val defIdx = profile.layers.indexOfFirst { it.id == profile.defaultLayerId }.coerceAtLeast(0)
+                            val defLayer = profile.layers[defIdx]
+                            profile.joystick = defLayer.joystick.copy()
+                            profile.camera = defLayer.camera.copy()
+                            profile.buttons = defLayer.buttons.map { it.copy() }.toMutableList()
+                        }
                         onSave(profile)
+                        return true
+                    }
+
+                    // ⇄ Layer Switch (2-Layer profiles)
+                    if (btnLayerRect.contains(tx, ty)) {
+                        switchActiveLayer()
                         return true
                     }
 
