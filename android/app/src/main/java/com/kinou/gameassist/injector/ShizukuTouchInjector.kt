@@ -20,6 +20,19 @@ open class ShizukuTouchInjector {
 
     var screenWidth: Int = 2400
     var screenHeight: Int = 1080
+    @Volatile var safeLeftPx: Int = 0
+    @Volatile var safeTopPx: Int = 0
+    @Volatile var safeRightPx: Int = 2400
+    @Volatile var safeBottomPx: Int = 1080
+
+    open fun setSafeAreaInsets(left: Int, top: Int, right: Int, bottom: Int) {
+        lock.withLock {
+            safeLeftPx = left.coerceIn(0, (screenWidth - 2).coerceAtLeast(0))
+            safeTopPx = top.coerceIn(0, (screenHeight - 2).coerceAtLeast(0))
+            safeRightPx = (screenWidth - right).coerceIn(safeLeftPx + 1, screenWidth)
+            safeBottomPx = (screenHeight - bottom).coerceIn(safeTopPx + 1, screenHeight)
+        }
+    }
 
     private var downTime: Long = 0L
 
@@ -50,6 +63,10 @@ open class ShizukuTouchInjector {
         lock.withLock {
             screenWidth = maxOf(w, h)
             screenHeight = minOf(w, h)
+            safeLeftPx = 0
+            safeTopPx = 0
+            safeRightPx = screenWidth
+            safeBottomPx = screenHeight
         }
     }
 

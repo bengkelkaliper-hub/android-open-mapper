@@ -18,6 +18,7 @@ class MovementProcessor(
     }
 
     @Volatile private var isActive = false
+    private val pwmSteering = PwmSteeringProcessor(injector)
     @Volatile private var ditherPhase = 0f
 
     // Organic humanization state
@@ -45,12 +46,14 @@ class MovementProcessor(
             if (isActive) release()
             return
         }
+        if (cfg.pwmSteeringEnabled) {
+            if (isActive) release()
+            pwmSteering.process(lx, cfg)
+            return
+        }
 
-        val screenW = injector.screenWidth
         val screenH = injector.screenHeight
-
-        val centerX = cfg.centerX * screenW
-        val centerY = cfg.centerY * screenH
+        val (centerX, centerY) = SafeAreaCoordResolver.resolve(cfg.centerX, cfg.centerY, cfg.anchor, injector)
         val radiusPx = cfg.radius * screenH
 
         val innerDeadzone = cfg.deadzone
@@ -190,6 +193,7 @@ class MovementProcessor(
 
     fun release() {
         synchronized(this) {
+            pwmSteering.release()
             if (isActive) {
                 val cfg = config
                 val screenW = injector.screenWidth

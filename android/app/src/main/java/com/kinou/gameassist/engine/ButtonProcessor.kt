@@ -216,6 +216,18 @@ class ButtonProcessor(
     var onToggleRecoil: (() -> Unit)? = null
     var onToggleStrafe: (() -> Unit)? = null
     var onSwitchProfile: (() -> Unit)? = null
+    var onRequestLayerSwitch: ((layerId: String, delayMs: Long, triggerKey: String) -> Unit)? = null
+
+    private val swipeProcessor = FixedSwipeProcessor(injector) { btnId, pid ->
+        synchronized(lock) {
+            if (activePointers[btnId] == pid) {
+                activePointers.remove(btnId)
+                freePointers.add(pid)
+                if (fireButtonIds.contains(btnId)) activeFireCount.updateAndGet { c -> maxOf(0, c - 1) }
+                if (adsButtonIds.contains(btnId)) activeAdsCount.updateAndGet { c -> maxOf(0, c - 1) }
+            }
+        }
+    }
 
     private val activeRapidFireJobs = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
 
@@ -404,10 +416,20 @@ class ButtonProcessor(
             }
 
             pointerId?.let { pid ->
-                val screenW = injector.screenWidth
-                val screenH = injector.screenHeight
-                val tx = btn.x * screenW
-                val ty = btn.y * screenH
+                val (tx, ty) = SafeAreaCoordResolver.resolve(btn.x, btn.y, btn.anchor, injector)
+                btn.switchToLayerId?.let { targetLayer ->
+                    onRequestLayerSwitch?.invoke(targetLayer, btn.switchLayerDelayMs, buttonName.trim().uppercase())
+                }
+                if (btn.swipeEndX != null && btn.swipeEndY != null) {
+                    val (ex, ey) = SafeAreaCoordResolver.resolve(btn.swipeEndX!!, btn.swipeEndY!!, btn.anchor, injector)
+                    if (!swipeProcessor.startSwipe(btn.id, pid, tx, ty, ex, ey, btn.swipeDurationMs, btn.swipeHoldEndMs)) {
+                        synchronized(lock) {
+                            activePointers.remove(btn.id)
+                            freePointers.add(pid)
+                        }
+                    }
+                    return@let
+                }
 
                 when (mode) {
                     ButtonMode.HOLD -> {
@@ -512,6 +534,7 @@ class ButtonProcessor(
      * Called in the high-frequency engine loop to process TAP events without coroutines or GC pressure.
      */
     fun processPendingTaps(nowNanos: Long) {
+        swipeProcessor.process(nowNanos)
         if (activeTapCount.get() <= 0) return
 
         for (i in pendingTapSlots.indices) {
@@ -542,6 +565,7 @@ class ButtonProcessor(
 
     fun releaseAll() {
         synchronized(lock) {
+            swipeProcessor.clearAll()
             for (slot in pendingTapSlots) {
                 slot.active = false
             }

@@ -145,6 +145,11 @@ class GamepadEngine(
     }
 
     private val pressedRawButtons = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val suppressedUntilRelease = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var activeLayerId: String? = null
+    @Volatile private var pendingLayerId: String? = null
+    @Volatile private var pendingLayerAtNanos: Long = 0L
+    @Volatile private var pendingLayerTriggerKey: String? = null
     // Combos actifs : déclencheur -> clé combo ("BUTTON_R1+BUTTON_X"), oubliés à chaque reset
     private val comboRouter = ComboRouter()
     // Rend atomiques l'appui et le relâchement d'un combo entre threads de lecture
@@ -205,10 +210,16 @@ class GamepadEngine(
         buttonProcessor.onSwitchProfile = {
             onHotSwitchProfile?.invoke(true)
         }
+        buttonProcessor.onRequestLayerSwitch = { layerId, delayMs, triggerKey ->
+            pendingLayerId = layerId
+            pendingLayerAtNanos = System.nanoTime() + delayMs.coerceAtLeast(0L) * 1_000_000L
+            pendingLayerTriggerKey = triggerKey
+        }
     }
 
     fun onRawButtonDown(btnName: String) {
         val normalizedName = btnName.trim().uppercase()
+        if (normalizedName in suppressedUntilRelease) return
         if (!pressedRawButtons.add(normalizedName)) {
             // Already down - ignore duplicate dispatch
             return
@@ -278,6 +289,7 @@ class GamepadEngine(
     fun onRawButtonUp(btnName: String) {
         val normalizedName = btnName.trim().uppercase()
         pressedRawButtons.remove(normalizedName)
+        if (suppressedUntilRelease.remove(normalizedName)) return
         if (isInjectionSuspended) return
 
         synchronized(comboLock) {
@@ -471,9 +483,20 @@ class GamepadEngine(
         cursorSpeed = CursorSpeed.coerce(profile.settings.cursorSpeed)
         // Snapshots immuables et isolés du modèle : la boucle engine lit ces copies
         // @Volatile, jamais mutées in-place, donc aucune data race avec l'UI/l'éditeur.
-        movementProcessor.config = profile.joystick.copy()
-        cameraProcessor.config = profile.camera.copy()
-        buttonProcessor.updateButtons(profile.buttons)
+        pendingLayerId = null
+        suppressedUntilRelease.clear()
+        val initialLayer = profile.layers.firstOrNull { it.id == profile.defaultLayerId } ?: profile.layers.firstOrNull()
+        if (initialLayer != null) {
+            activeLayerId = initialLayer.id
+            movementProcessor.config = initialLayer.joystick.copy()
+            cameraProcessor.config = initialLayer.camera.copy()
+            buttonProcessor.updateButtons(initialLayer.buttons)
+        } else {
+            activeLayerId = null
+            movementProcessor.config = profile.joystick.copy()
+            cameraProcessor.config = profile.camera.copy()
+            buttonProcessor.updateButtons(profile.buttons)
+        }
         buttonProcessor.updateSettings(profile.settings)
     }
 
@@ -578,6 +601,26 @@ class GamepadEngine(
                         }
 
                         val nowNanos = System.nanoTime()
+                        val targetLayerId = pendingLayerId
+                        if (targetLayerId != null && nowNanos >= pendingLayerAtNanos) {
+                            pendingLayerId = null
+                            val triggerKey = pendingLayerTriggerKey
+                            pendingLayerTriggerKey = null
+                            val targetLayer = currentProfile?.layers?.firstOrNull { it.id == targetLayerId }
+                            if (targetLayer != null && targetLayer.id != activeLayerId) {
+                                if (triggerKey != null && triggerKey in pressedRawButtons) {
+                                    suppressedUntilRelease.add(triggerKey)
+                                }
+                                movementProcessor.release()
+                                cameraProcessor.release()
+                                buttonProcessor.releaseAll()
+                                activeLayerId = targetLayer.id
+                                movementProcessor.config = targetLayer.joystick.copy()
+                                cameraProcessor.config = targetLayer.camera.copy()
+                                buttonProcessor.updateButtons(targetLayer.buttons)
+                                hapticManager?.playProfileSwitchHaptic()
+                            }
+                        }
                         buttonProcessor.processPendingTaps(nowNanos)
 
                         // Continuous firing gamepad rumble recoil

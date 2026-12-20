@@ -45,6 +45,15 @@ data class GameSettings(
 )
 
 @Serializable
+data class GameLayer(
+    @SerialName("id") var id: String,
+    @SerialName("name") var name: String,
+    @SerialName("joystick") var joystick: JoystickConfig = JoystickConfig(),
+    @SerialName("camera") var camera: CameraConfig = CameraConfig(),
+    @SerialName("buttons") var buttons: MutableList<ButtonConfig> = mutableListOf()
+)
+
+@Serializable
 data class GameProfile(
     @SerialName("id")
     var id: String,
@@ -75,7 +84,13 @@ data class GameProfile(
 
     /** Starred in the Profile Manager: listed at the top (#38). */
     @SerialName("favorite")
-    var favorite: Boolean = false
+    var favorite: Boolean = false,
+
+    @SerialName("layers")
+    var layers: MutableList<GameLayer> = mutableListOf(),
+
+    @SerialName("default_layer_id")
+    var defaultLayerId: String? = null
 )
 
 /**
@@ -87,5 +102,12 @@ fun GameProfile.deepCopy(): GameProfile = copy(
     joystick = joystick.copy(),
     camera = camera.copy(),
     buttons = buttons.map { it.copy() }.toMutableList(),
-    settings = settings.copy()
+    settings = settings.copy(),
+    layers = layers.map { l ->
+        l.copy(
+            joystick = l.joystick.copy(),
+            camera = l.camera.copy(),
+            buttons = l.buttons.map { it.copy() }.toMutableList()
+        )
+    }.toMutableList()
 )

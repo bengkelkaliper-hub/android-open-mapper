@@ -42,5 +42,29 @@ data class JoystickConfig(
     var jiggleRandomness: Float = 0.35f,
 
     @SerialName("jiggle_speed")
-    var jiggleSpeed: Float = 1.0f
+    var jiggleSpeed: Float = 1.0f,
+
+    @SerialName("anchor")
+    var anchor: String? = null,
+
+    @SerialName("pwm_steering_enabled")
+    var pwmSteeringEnabled: Boolean = false,
+
+    @SerialName("pwm_left_x")
+    var pwmLeftX: Float = 0.12f,
+
+    @SerialName("pwm_left_y")
+    var pwmLeftY: Float = 0.78f,
+
+    @SerialName("pwm_right_x")
+    var pwmRightX: Float = 0.26f,
+
+    @SerialName("pwm_right_y")
+    var pwmRightY: Float = 0.78f,
+
+    @SerialName("pwm_period_ms")
+    var pwmPeriodMs: Long = 60L,
+
+    @SerialName("pwm_full_hold_threshold")
+    var pwmFullHoldThreshold: Float = 0.88f
 )

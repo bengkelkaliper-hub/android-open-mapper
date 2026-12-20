@@ -67,7 +67,28 @@ data class ButtonConfig(
     // RAPID_FIRE only: each tap lands at a random point inside this fraction (0 = off) of the
     // button circle instead of always on the exact centre. Off by default, game-specific.
     @SerialName("rapid_fire_jitter")
-    var rapidFireJitter: Float = 0f
+    var rapidFireJitter: Float = 0f,
+
+    @SerialName("anchor")
+    var anchor: String? = null,
+
+    @SerialName("swipe_end_x")
+    var swipeEndX: Float? = null,
+
+    @SerialName("swipe_end_y")
+    var swipeEndY: Float? = null,
+
+    @SerialName("swipe_duration_ms")
+    var swipeDurationMs: Long = 100L,
+
+    @SerialName("swipe_hold_end_ms")
+    var swipeHoldEndMs: Long = 16L,
+
+    @SerialName("switch_to_layer_id")
+    var switchToLayerId: String? = null,
+
+    @SerialName("switch_layer_delay_ms")
+    var switchLayerDelayMs: Long = 120L
 ) {
     companion object {
         val JITTER_STEPS: List<Float> = listOf(0f, 0.25f, 0.5f, 0.75f, 1f)
