@@ -106,6 +106,7 @@ fun ProfileEditScreen(
     var leftStickEnabled by remember(profile.id) { mutableStateOf(profile.joystick.enabled) }
     var cameraEnabled by remember(profile.id) { mutableStateOf(profile.camera.enabled) }
     var cameraMode by remember(profile.id) { mutableStateOf(profile.camera.mode) }
+    var dragFireToAim by remember(profile.id) { mutableStateOf(profile.camera.dragFireToAim) }
     var joystickRadius by remember(profile.id) { mutableFloatStateOf(profile.camera.joystickRadius) }
 
     // Haptic Feedback States
@@ -342,6 +343,17 @@ fun ProfileEditScreen(
                                 onValueChangeFinished = { onSave() }
                             )
                         }
+
+                        StickSwitch(
+                            title = "Aim saat menembak (geser tombol R2)",
+                            description = "Saat menahan tombol tembak (R2), analog kanan menggeser jari tombol tembak itu sendiri. Wajib ON untuk Payback 3 / PUBG / Free Fire.",
+                            checked = dragFireToAim,
+                            onCheckedChange = {
+                                dragFireToAim = it
+                                profile.camera.dragFireToAim = it
+                                onSave()
+                            }
+                        )
 
                         HorizontalDivider(color = DarkCardBorder.copy(alpha = 0.5f), thickness = 1.dp)
 

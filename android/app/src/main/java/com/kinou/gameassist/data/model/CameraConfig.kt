@@ -114,7 +114,10 @@ data class CameraConfig(
     var gyroSensitivity: Float = 1.0f,
 
     @SerialName("gyro_smoothing")
-    var gyroSmoothing: Float = 0.3f
+    var gyroSmoothing: Float = 0.3f,
+
+    @SerialName("drag_fire_to_aim")
+    var dragFireToAim: Boolean = false
 ) {
     /** Gyro aim drives the swipe/aim camera; in joystick mode the right stick owns the camera contact. */
     val gyroApplies: Boolean get() = enabled && gyroEnabled && (mode == CameraMode.SWIPE || mode == CameraMode.AIM)

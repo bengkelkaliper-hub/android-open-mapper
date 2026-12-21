@@ -556,7 +556,9 @@ class ProfileRepository internal constructor(context: Context) {
         if (layout == StarterLayout.EMPTY) {
             newProf.settings.exclusiveController = true
             newProf.joystick.raaKeepAlive = false
+            newProf.joystick.deadzone = 0.14f
             newProf.camera.mode = CameraMode.AIM
+            newProf.camera.dragFireToAim = true
             newProf.camera.sensitivityX = 0.90f
             newProf.camera.sensitivityY = 0.70f
             newProf.camera.smoothing = 0.18f
@@ -587,7 +589,8 @@ class ProfileRepository internal constructor(context: Context) {
             sensitivityY = 0.70f,
             deadzone = 0.08f,
             smoothing = 0.18f,
-            responseCurve = ResponseCurve.DYNAMIC
+            responseCurve = ResponseCurve.DYNAMIC,
+            dragFireToAim = true
         )
         val onFootButtons = mutableListOf(
             ButtonConfig("pb_fire", "Fire", "BUTTON_R2", -0.18f, -0.28f, 0.055f, ButtonMode.HOLD, ButtonRole.FIRE, anchor = "BOTTOM_RIGHT"),

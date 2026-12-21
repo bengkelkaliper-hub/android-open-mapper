@@ -131,6 +131,29 @@ class ButtonProcessor(
     private val aimStack = ArrayList<AimEntry>()
     @Volatile private var aimActive = false
 
+    private class DragFireEntry(
+        val btnId: String,
+        val pointerId: Int,
+        val originX: Float,
+        val originY: Float
+    ) {
+        var currentX: Float = originX
+        var currentY: Float = originY
+        var isTouchDown: Boolean = true
+        var recenterGapFrames: Int = 0
+    }
+    private val dragFireStack = ArrayList<DragFireEntry>()
+    @Volatile private var heldFirePointerActive = false
+
+    private fun isDragFireCandidate(btn: ButtonConfig): Boolean {
+        val mode = (btn.mode as ButtonMode?) ?: ButtonMode.HOLD
+        if (mode != ButtonMode.HOLD) return false
+        if (btn.role == ButtonRole.AIM_JOYSTICK) return false
+        if (btn.swipeEndX != null && btn.swipeEndY != null) return false
+        val key = canonicalGamepadKey(btn.gamepadButton)
+        return isFireButtonStatic(btn) || key == "BUTTON_R2" || key == "TRIGGER_R2"
+    }
+
     // Lock-free atomic counters for ultra-fast 240Hz engine queries
     private val activeFireCount = AtomicInteger(0)
     private val activeAdsCount = AtomicInteger(0)
@@ -159,18 +182,27 @@ class ButtonProcessor(
             // Réconciliation : libération et touchUp des pointeurs orphelins après un hot-switch
             val orphaned = activePointers.keys.filter { it !in newIds }
             for (id in orphaned) {
+                val dragRemoved = dragFireStack.firstOrNull { it.btnId == id }
+                if (dragRemoved != null) {
+                    dragFireStack.remove(dragRemoved)
+                }
                 val pid = activePointers.remove(id)
                 if (pid != null) {
                     freePointers.add(pid)
-                    val oldBtn = oldButtonsById[id]
-                    val (tx, ty) = if (oldBtn != null) {
-                        SafeAreaCoordResolver.resolve(oldBtn.x, oldBtn.y, oldBtn.anchor, injector)
-                    } else {
-                        (0.5f * injector.screenWidth) to (0.5f * injector.screenHeight)
+                    if (dragRemoved == null || dragRemoved.isTouchDown) {
+                        val oldBtn = oldButtonsById[id]
+                        val (tx, ty) = if (dragRemoved != null) {
+                            dragRemoved.currentX to dragRemoved.currentY
+                        } else if (oldBtn != null) {
+                            SafeAreaCoordResolver.resolve(oldBtn.x, oldBtn.y, oldBtn.anchor, injector)
+                        } else {
+                            (0.5f * injector.screenWidth) to (0.5f * injector.screenHeight)
+                        }
+                        injector.touchUp(pid, tx, ty)
                     }
-                    injector.touchUp(pid, tx, ty)
                 }
             }
+            heldFirePointerActive = dragFireStack.isNotEmpty()
 
             // Nettoie également les taps asynchrones et rapid fire en cours pour les boutons supprimés
             for (slot in pendingTapSlots) {
@@ -437,6 +469,13 @@ class ButtonProcessor(
                 when (mode) {
                     ButtonMode.HOLD -> {
                         injector.touchDown(pid, tx, ty)
+                        if (isDragFireCandidate(btn)) {
+                            synchronized(lock) {
+                                dragFireStack.removeAll { it.btnId == btn.id }
+                                dragFireStack.add(DragFireEntry(btn.id, pid, tx, ty))
+                                heldFirePointerActive = true
+                            }
+                        }
                     }
                     ButtonMode.TAP -> {
                         val tapDuration = 42L + (Random.nextFloat() * 36f).toLong() // 42ms to 78ms
@@ -509,7 +548,13 @@ class ButtonProcessor(
                 val (tx, ty) = SafeAreaCoordResolver.resolve(btn.x, btn.y, btn.anchor, injector)
 
                 var pointerId: Int?
+                var removedDrag: DragFireEntry? = null
                 synchronized(lock) {
+                    val dragIdx = dragFireStack.indexOfFirst { it.btnId == btn.id }
+                    if (dragIdx >= 0) {
+                        removedDrag = dragFireStack.removeAt(dragIdx)
+                        heldFirePointerActive = dragFireStack.isNotEmpty()
+                    }
                     pointerId = activePointers.remove(btn.id)
                     pointerId?.let {
                         freePointers.add(it)
@@ -521,7 +566,10 @@ class ButtonProcessor(
                 }
 
                 pointerId?.let { pid ->
-                    injector.touchUp(pid, tx, ty)
+                    val drag = removedDrag
+                    if (drag == null || drag.isTouchDown) {
+                        injector.touchUp(pid, drag?.currentX ?: tx, drag?.currentY ?: ty)
+                    }
                 }
             }
         }
@@ -582,14 +630,20 @@ class ButtonProcessor(
             aimActive = false
 
             for ((btnId, pid) in activePointers) {
+                val dragEntry = dragFireStack.firstOrNull { it.btnId == btnId }
+                if (dragEntry != null && !dragEntry.isTouchDown) continue
                 val btn = buttons.find { it.id == btnId }
-                val (tx, ty) = if (btn != null) {
+                val (tx, ty) = if (dragEntry != null) {
+                    dragEntry.currentX to dragEntry.currentY
+                } else if (btn != null) {
                     SafeAreaCoordResolver.resolve(btn.x, btn.y, btn.anchor, injector)
                 } else {
                     (0.5f * injector.screenWidth) to (0.5f * injector.screenHeight)
                 }
                 injector.touchUp(pid, tx, ty)
             }
+            dragFireStack.clear()
+            heldFirePointerActive = false
             activePointers.clear()
             freePointers.clear()
             freePointers.addAll(POINTER_BUTTON_START until MAX_POINTERS)
@@ -640,6 +694,59 @@ class ButtonProcessor(
     fun isFireActive(): Boolean = activeFireCount.get() > 0
     fun isAdsActive(): Boolean = activeAdsCount.get() > 0
     fun isAimActive(): Boolean = aimActive
+
+    /** True if a HOLD fire/R2 button is currently pressed and eligible for drag-to-aim. */
+    fun hasHeldFirePointer(): Boolean = heldFirePointerActive
+
+    /**
+     * Engine thread: drags the currently held fire/R2 button's own touch pointer by ([dx], [dy]) px.
+     * When the finger hits the screen edge, lifts for 1 frame and re-presses at the Fire button origin
+     * so continuous 360° aiming works even near the right edge of the screen.
+     */
+    fun dragHeldFirePointer(dx: Float, dy: Float) {
+        synchronized(lock) {
+            val entry = dragFireStack.lastOrNull() ?: return
+            if (entry.recenterGapFrames > 0) {
+                entry.recenterGapFrames--
+                if (entry.recenterGapFrames == 0) {
+                    entry.currentX = entry.originX
+                    entry.currentY = entry.originY
+                    entry.isTouchDown = true
+                    injector.touchDown(entry.pointerId, entry.originX, entry.originY)
+                }
+                return
+            }
+            if (!entry.isTouchDown) {
+                entry.currentX = entry.originX
+                entry.currentY = entry.originY
+                entry.isTouchDown = true
+                injector.touchDown(entry.pointerId, entry.originX, entry.originY)
+            }
+            if (dx == 0f && dy == 0f) return
+
+            entry.currentX += dx
+            entry.currentY += dy
+
+            val screenW = injector.screenWidth.toFloat()
+            val screenH = injector.screenHeight.toFloat()
+            val minX = screenW * 0.04f
+            val maxX = screenW * 0.98f
+            val minY = screenH * 0.04f
+            val maxY = screenH * 0.96f
+
+            if (entry.currentX <= minX || entry.currentX >= maxX ||
+                entry.currentY <= minY || entry.currentY >= maxY
+            ) {
+                entry.currentX = entry.currentX.coerceIn(minX, maxX)
+                entry.currentY = entry.currentY.coerceIn(minY, maxY)
+                injector.touchUp(entry.pointerId, entry.currentX, entry.currentY)
+                entry.isTouchDown = false
+                entry.recenterGapFrames = 1
+            } else {
+                injector.touchMove(entry.pointerId, entry.currentX, entry.currentY)
+            }
+        }
+    }
 
     /** True if the profile has at least one MOBA button: the right-stick camera is then disabled. */
     fun hasAimButtons(): Boolean = aimButtonIds.isNotEmpty()

@@ -370,6 +370,8 @@ class ProfileRepositoryTest {
         assertTrue("exclusive controller enabled for empty custom profiles", created.settings.exclusiveController)
         assertFalse("RAA keep-alive disabled for empty custom profiles", created.joystick.raaKeepAlive)
         assertEquals(com.kinou.gameassist.data.model.CameraMode.AIM, created.camera.mode)
+        assertTrue("dragFireToAim enabled for empty custom profiles", created.camera.dragFireToAim)
+        assertTrue("deadzone >= 0.14f for empty custom profiles", created.joystick.deadzone >= 0.14f)
         val reopened = ProfileRepository(TestContext(dir))
         assertTrue("saved to disk", reopened.getProfile(created.id)?.buttons?.isEmpty() == true)
     }

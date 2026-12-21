@@ -104,6 +104,7 @@ class GamepadEngine(
     val cameraProcessor = CameraProcessor(injector)
     internal val gyroSource = GyroSource()
     private val gyroDelta = FloatArray(2)
+    private val fireDragDelta = FloatArray(2)
     private var gyroSmoothX = 0f
     private var gyroSmoothY = 0f
     val buttonProcessor = ButtonProcessor(injector, scope, hapticManager)
@@ -625,7 +626,20 @@ class GamepadEngine(
                                         if (gyroSource.running) gyroSource.stop()
                                         dropGyro()
                                     }
-                                    cameraProcessor.process(rx, ry, isAiming = isAds, isFiring = isFiring, gyroDx = gyroDx, gyroDy = gyroDy)
+                                    if (camCfg.enabled && camCfg.dragFireToAim && buttonProcessor.hasHeldFirePointer()) {
+                                        cameraProcessor.release()
+                                        cameraProcessor.computeDragDelta(
+                                            rx, ry,
+                                            isAiming = isAds,
+                                            isFiring = true,
+                                            gyroDx = gyroDx,
+                                            gyroDy = gyroDy,
+                                            outDelta = fireDragDelta
+                                        )
+                                        buttonProcessor.dragHeldFirePointer(fireDragDelta[0], fireDragDelta[1])
+                                    } else {
+                                        cameraProcessor.process(rx, ry, isAiming = isAds, isFiring = isFiring, gyroDx = gyroDx, gyroDy = gyroDy)
+                                    }
                                 }
                             } finally {
                                 injector.flushMoveBatch()

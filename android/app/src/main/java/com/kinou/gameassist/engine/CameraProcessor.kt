@@ -314,6 +314,85 @@ class CameraProcessor(
     }
 
     /**
+     * Computes smooth aim delta (px) for dragging an already-held Fire/R2 pointer without
+     * injecting its own touch finger. Writes [dx, dy] into [outDelta] (allocation-free).
+     */
+    fun computeDragDelta(
+        rx: Float,
+        ry: Float,
+        isAiming: Boolean,
+        isFiring: Boolean,
+        gyroDx: Float,
+        gyroDy: Float,
+        outDelta: FloatArray
+    ) {
+        val cfg = config
+        if (!cfg.enabled) {
+            outDelta[0] = 0f
+            outDelta[1] = 0f
+            return
+        }
+        val screenW = injector.screenWidth
+        val mag = hypot(rx, ry)
+        val innerDeadzone = cfg.deadzone
+        val outerDeadzone = cfg.outerDeadzone.coerceIn(innerDeadzone + 0.05f, 1.0f)
+
+        val nowNanos = System.nanoTime()
+        val dtSec = if (lastAimNanos == 0L) (1f / 120f) else ((nowNanos - lastAimNanos) / 1_000_000_000f).coerceIn(0.002f, 0.033f)
+        lastAimNanos = nowNanos
+
+        val basePxPerSec = screenW * 0.34f
+        val isRecoilActive = cfg.antiRecoilEnabled && isFiring && (!cfg.antiRecoilAdsOnly || isAiming)
+        val recoilDy = if (isRecoilActive) {
+            cfg.antiRecoilSpeed.coerceIn(0.0f, 20.0f) * (screenW * 0.00014f)
+        } else {
+            0.0f
+        }
+        val gyroActive = gyroDx != 0f || gyroDy != 0f
+
+        if (mag > innerDeadzone || recoilDy > 0f || gyroActive) {
+            val adsFactor = if (cfg.adsSensitivityEnabled && isAiming) cfg.adsSensitivityMultiplier.coerceIn(0.05f, 3.0f) else 1.0f
+            var targetDx = gyroDx * adsFactor
+            var targetDy = recoilDy + gyroDy * adsFactor
+
+            if (mag > innerDeadzone) {
+                val normMag = ((mag - innerDeadzone) / (outerDeadzone - innerDeadzone)).coerceIn(0f, 1f)
+                val rawDirX = rx / mag
+                val rawDirY = ry / mag
+                val dirX = if (cfg.invertX) -rawDirX else rawDirX
+                val dirY = if (cfg.invertY) -rawDirY else rawDirY
+
+                val curved = 0.15f * normMag + 0.85f * normMag.pow(1.8f)
+                targetDx += dirX * curved * cfg.sensitivityX * adsFactor * basePxPerSec * dtSec
+                targetDy += dirY * curved * cfg.sensitivityY * adsFactor * basePxPerSec * dtSec
+            }
+
+            val effectiveSmoothing = cfg.smoothing.coerceIn(0.05f, 0.55f)
+            val alpha = 1.0f - effectiveSmoothing
+            var smoothDx = alpha * targetDx + (1.0f - alpha) * prevSmoothDx
+            var smoothDy = alpha * targetDy + (1.0f - alpha) * prevSmoothDy
+            prevSmoothDx = smoothDx
+            prevSmoothDy = smoothDy
+
+            val maxCap = minOf(cfg.maxStepPixels.coerceAtLeast(6f), screenW * 0.015f)
+            val stepMag = hypot(smoothDx, smoothDy)
+            if (stepMag > maxCap) {
+                val scale = maxCap / stepMag
+                smoothDx *= scale
+                smoothDy *= scale
+            }
+            outDelta[0] = smoothDx
+            outDelta[1] = smoothDy
+        } else {
+            prevSmoothDx = 0.0f
+            prevSmoothDy = 0.0f
+            lastAimNanos = 0L
+            outDelta[0] = 0f
+            outDelta[1] = 0f
+        }
+    }
+
+    /**
      * Right stick as a second joystick (twin-stick games): press the center of the camera zone,
      * hold the finger at stick direction x deflection x radius, lift when the stick is centered.
      */
