@@ -439,6 +439,19 @@ class HudEditorOverlayView(
 
     // Bottom Context Bar Action Button Bounds
     internal val btnDelRect = RectF()
+    private val btnDragAimRect = RectF()
+    private val btnMultiTouchRect = RectF()
+    private val multiLinkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xAA00F0FF.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f * density
+        pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+    }
+
+    private fun isEffectiveDragAim(btn: ButtonConfig): Boolean {
+        val key = ButtonProcessor.canonicalGamepadKey(btn.gamepadButton)
+        return btn.dragToAim || (profile.camera.dragFireToAim && (key == "BUTTON_R2" || key == "TRIGGER_R2" || btn.role == ButtonRole.FIRE))
+    }
     private val btnNudgeRightRect = RectF()
     private val btnNudgeDownRect = RectF()
     private val btnNudgeUpRect = RectF()
@@ -605,7 +618,17 @@ class HudEditorOverlayView(
             }
         }
 
-        // 5. Buttons
+        // 5. Buttons (+ multi-touch dashed links)
+        val buttonGroups = profile.buttons.groupBy { ButtonProcessor.canonicalGamepadKey(it.gamepadButton) }
+        for ((_, group) in buttonGroups) {
+            if (group.size > 1) {
+                for (i in 0 until group.size - 1) {
+                    val (x1, y1) = resolveEditorPos(group[i].x, group[i].y, group[i].anchor, w, h)
+                    val (x2, y2) = resolveEditorPos(group[i + 1].x, group[i + 1].y, group[i + 1].anchor, w, h)
+                    canvas.drawLine(x1, y1, x2, y2, multiLinkPaint)
+                }
+            }
+        }
         for (b in profile.buttons) {
             val (bx, by) = resolveEditorPos(b.x, b.y, b.anchor, w, h)
             val br = b.radius * h
@@ -629,9 +652,14 @@ class HudEditorOverlayView(
                 canvas.drawCircle(bx, by, br + 8f, selectionRingPaint)
             }
 
-            val displayKey = b.gamepadButton.replace("BUTTON_", "").replace("TRIGGER_", "")
+            val canonicalKey = ButtonProcessor.canonicalGamepadKey(b.gamepadButton)
+            val group = buttonGroups[canonicalKey].orEmpty()
+            val multiIdx = if (group.size > 1) group.indexOfFirst { it === b } + 1 else 0
+            val baseKey = b.gamepadButton.replace("BUTTON_", "").replace("TRIGGER_", "")
+            val displayKey = if (multiIdx > 0) "$baseKey #$multiIdx" else baseKey
+            val labelText = if (isEffectiveDragAim(b)) "🎯 ${b.label}" else b.label
             canvas.drawText(displayKey, bx, by - 6f, textPaint)
-            canvas.drawText(b.label, bx, by + 18f, subTextPaint)
+            canvas.drawText(labelText, bx, by + 18f, subTextPaint)
 
             // Mode badge (HOLD, TAP, or RAPID)
             val modeBadge = when (b.mode) {
@@ -980,12 +1008,33 @@ class HudEditorOverlayView(
                 null,
                 btnAssignRect
             )
+
+            val dragAimOn = isEffectiveDragAim(btn)
+            buttons += spec(
+                if (dragAimOn) "🎯 Aim: ON" else "🎯 Aim: OFF",
+                94f * density, 12f * density,
+                if (dragAimOn) 0xFF00FF66.toInt() else 0xFF243040.toInt(),
+                if (dragAimOn) Color.BLACK else Color.WHITE,
+                if (dragAimOn) 0xFF00FF66.toInt() else 0xFFFFAA00.toInt(),
+                btnDragAimRect
+            )
+
+            buttons += spec(
+                "+ Multi",
+                78f * density, 12f * density,
+                0xFF2B2248.toInt(),
+                0xFFBB86FC.toInt(),
+                0xFFBB86FC.toInt(),
+                btnMultiTouchRect
+            )
             btnJoyStrafeRect.setEmpty()
         } else if (isJoystickSelected) {
             btnRoleRect.setEmpty()
             btnModeRect.setEmpty()
             btnJitterRect.setEmpty()
             btnAssignRect.setEmpty()
+            btnDragAimRect.setEmpty()
+            btnMultiTouchRect.setEmpty()
             btnCamRecoilRect.setEmpty()
             btnCamRecoilIncRect.setEmpty()
             btnCamRecoilDecRect.setEmpty()
@@ -1008,6 +1057,8 @@ class HudEditorOverlayView(
             btnModeRect.setEmpty()
             btnJitterRect.setEmpty()
             btnAssignRect.setEmpty()
+            btnDragAimRect.setEmpty()
+            btnMultiTouchRect.setEmpty()
             btnJoyStrafeRect.setEmpty()
 
             val recoilActive = profile.camera.antiRecoilEnabled
@@ -1042,6 +1093,8 @@ class HudEditorOverlayView(
             btnModeRect.setEmpty()
             btnJitterRect.setEmpty()
             btnAssignRect.setEmpty()
+            btnDragAimRect.setEmpty()
+            btnMultiTouchRect.setEmpty()
             btnJoyStrafeRect.setEmpty()
             btnCamRecoilRect.setEmpty()
             btnCamRecoilIncRect.setEmpty()
@@ -1479,6 +1532,50 @@ class HudEditorOverlayView(
                             isLearning = !isLearning
                             performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                             invalidate()
+                            return true
+                        }
+
+                        // Per-button Drag-to-Aim toggle (any button can aim like R2)
+                        if (btnDragAimRect.contains(tx, ty)) {
+                            val nextOn = !isEffectiveDragAim(btn)
+                            btn.dragToAim = nextOn
+                            if (nextOn) {
+                                btn.mode = ButtonMode.HOLD
+                            } else {
+                                val key = ButtonProcessor.canonicalGamepadKey(btn.gamepadButton)
+                                if (key == "BUTTON_R2" || key == "TRIGGER_R2" || btn.role == ButtonRole.FIRE) {
+                                    profile.camera.dragFireToAim = false
+                                }
+                            }
+                            performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            invalidate()
+                            return true
+                        }
+
+                        // Multi-touch cloner: 1 gamepad key -> multiple simultaneous screen points
+                        if (btnMultiTouchRect.contains(tx, ty)) {
+                            if (profile.buttons.size < 50) {
+                                val (curPx, curPy) = resolveEditorPos(btn.x, btn.y, btn.anchor, w, h)
+                                val nextNormX = ((curPx / w) + 0.08f).let { if (it > 0.92f) (curPx / w) - 0.08f else it }.coerceIn(0.06f, 0.94f)
+                                val nextNormY = (curPy / h).coerceIn(0.10f, 0.90f)
+                                val clone = ButtonConfig(
+                                    id = "btn_${UUID.randomUUID().toString().take(6)}",
+                                    label = btn.label,
+                                    gamepadButton = btn.gamepadButton,
+                                    x = nextNormX,
+                                    y = nextNormY,
+                                    radius = btn.radius,
+                                    mode = btn.mode,
+                                    role = ButtonRole.NORMAL,
+                                    anchor = null,
+                                    dragToAim = false
+                                )
+                                profile.buttons.add(clone)
+                                selectedItem = clone
+                                isLearning = false
+                                performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                invalidate()
+                            }
                             return true
                         }
                     }

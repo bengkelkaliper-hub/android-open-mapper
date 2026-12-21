@@ -324,10 +324,11 @@ class CameraProcessor(
         isFiring: Boolean,
         gyroDx: Float,
         gyroDy: Float,
-        outDelta: FloatArray
+        outDelta: FloatArray,
+        ignoreDisabled: Boolean = false
     ) {
         val cfg = config
-        if (!cfg.enabled) {
+        if (!cfg.enabled && !ignoreDisabled) {
             outDelta[0] = 0f
             outDelta[1] = 0f
             return

@@ -147,4 +147,88 @@ class DragFireAimTest {
         assertEquals(upCountBeforeRelease, upCountAfterRelease)
         assertFalse(bp.hasHeldFirePointer())
     }
+
+    @Test
+    fun buttonConfigDragToAimDefaultsFalseAndSerializes() {
+        val def = ButtonConfig(id = "b1", label = "Shoot", gamepadButton = "BUTTON_R1", x = 0.8f, y = 0.6f)
+        assertFalse(def.dragToAim)
+        val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
+        val encoded = json.encodeToString(def.copy(dragToAim = true))
+        val decoded = json.decodeFromString(ButtonConfig.serializer(), encoded)
+        assertTrue(decoded.dragToAim)
+    }
+
+    @Test
+    fun anyButtonWithDragToAimDragsItsOwnPointerWhileR2GasStaysStationary() {
+        val injector = RecordingInjector()
+        val bp = ButtonProcessor(injector, scope)
+        val cam = CameraProcessor(
+            injector,
+            CameraConfig(enabled = false, mode = CameraMode.AIM, sensitivityX = 1.0f, sensitivityY = 1.0f)
+        )
+
+        bp.updateButtons(
+            listOf(
+                ButtonConfig(
+                    id = "drv_gas",
+                    label = "Gas",
+                    gamepadButton = "BUTTON_R2",
+                    x = 0.88f,
+                    y = 0.80f,
+                    mode = ButtonMode.HOLD,
+                    role = ButtonRole.NORMAL,
+                    dragToAim = false
+                ),
+                ButtonConfig(
+                    id = "drv_shoot",
+                    label = "Car Shoot",
+                    gamepadButton = "BUTTON_R1",
+                    x = 0.80f,
+                    y = 0.60f,
+                    mode = ButtonMode.HOLD,
+                    role = ButtonRole.NORMAL,
+                    dragToAim = true
+                )
+            )
+        )
+
+        bp.onButtonDown("BUTTON_R2")
+        val gasPid = injector.events.last().pointerId
+        bp.onButtonDown("BUTTON_R1")
+        val shootPid = injector.events.last().pointerId
+
+        assertTrue(bp.hasExplicitDragAimPointer())
+        val delta = FloatArray(2)
+        cam.computeDragDelta(1.0f, 0.0f, isAiming = false, isFiring = true, gyroDx = 0f, gyroDy = 0f, outDelta = delta, ignoreDisabled = true)
+        assertTrue("Driving dragToAim should compute dx even when camera.enabled == false", delta[0] > 0f)
+
+        bp.dragHeldFirePointer(delta[0], delta[1], explicitOnly = true)
+        val moves = injector.events.filter { it.action == "MOVE" }
+        assertTrue(moves.isNotEmpty())
+        assertTrue("Only R1 Car Shoot should move", moves.all { it.pointerId == shootPid })
+        assertFalse("R2 Gas must stay stationary", moves.any { it.pointerId == gasPid })
+    }
+
+    @Test
+    fun singleGamepadButtonTriggersMultiTouchOnMultipleScreenPoints() {
+        val injector = RecordingInjector()
+        val bp = ButtonProcessor(injector, scope)
+        bp.updateButtons(
+            listOf(
+                ButtonConfig(id = "m1", label = "Multi", gamepadButton = "BUTTON_A", x = 0.2f, y = 0.3f, mode = ButtonMode.HOLD),
+                ButtonConfig(id = "m2", label = "Multi", gamepadButton = "BUTTON_A", x = 0.5f, y = 0.5f, mode = ButtonMode.HOLD),
+                ButtonConfig(id = "m3", label = "Multi", gamepadButton = "BUTTON_A", x = 0.8f, y = 0.7f, mode = ButtonMode.HOLD)
+            )
+        )
+
+        bp.onButtonDown("BUTTON_A")
+        val downs = injector.events.filter { it.action == "DOWN" }
+        assertEquals(3, downs.size)
+        assertEquals(3, downs.map { it.pointerId }.toSet().size)
+
+        bp.onButtonUp("BUTTON_A")
+        val ups = injector.events.filter { it.action == "UP" }
+        assertEquals(3, ups.size)
+        assertEquals(downs.map { it.pointerId }.toSet(), ups.map { it.pointerId }.toSet())
+    }
 }

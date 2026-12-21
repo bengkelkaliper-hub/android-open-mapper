@@ -626,7 +626,9 @@ class GamepadEngine(
                                         if (gyroSource.running) gyroSource.stop()
                                         dropGyro()
                                     }
-                                    if (camCfg.enabled && camCfg.dragFireToAim && buttonProcessor.hasHeldFirePointer()) {
+                                    val useExplicitDragAim = buttonProcessor.hasExplicitDragAimPointer()
+                                    val useLegacyFireDrag = !useExplicitDragAim && camCfg.enabled && camCfg.dragFireToAim && buttonProcessor.hasHeldFirePointer()
+                                    if (useExplicitDragAim || useLegacyFireDrag) {
                                         cameraProcessor.release()
                                         cameraProcessor.computeDragDelta(
                                             rx, ry,
@@ -634,9 +636,10 @@ class GamepadEngine(
                                             isFiring = true,
                                             gyroDx = gyroDx,
                                             gyroDy = gyroDy,
-                                            outDelta = fireDragDelta
+                                            outDelta = fireDragDelta,
+                                            ignoreDisabled = useExplicitDragAim
                                         )
-                                        buttonProcessor.dragHeldFirePointer(fireDragDelta[0], fireDragDelta[1])
+                                        buttonProcessor.dragHeldFirePointer(fireDragDelta[0], fireDragDelta[1], explicitOnly = useExplicitDragAim)
                                     } else {
                                         cameraProcessor.process(rx, ry, isAiming = isAds, isFiring = isFiring, gyroDx = gyroDx, gyroDy = gyroDy)
                                     }

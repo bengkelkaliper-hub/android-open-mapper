@@ -88,7 +88,10 @@ data class ButtonConfig(
     var switchToLayerId: String? = null,
 
     @SerialName("switch_layer_delay_ms")
-    var switchLayerDelayMs: Long = 120L
+    var switchLayerDelayMs: Long = 120L,
+
+    @SerialName("drag_to_aim")
+    var dragToAim: Boolean = false
 ) {
     companion object {
         val JITTER_STEPS: List<Float> = listOf(0f, 0.25f, 0.5f, 0.75f, 1f)

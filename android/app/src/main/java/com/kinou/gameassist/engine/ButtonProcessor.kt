@@ -135,7 +135,8 @@ class ButtonProcessor(
         val btnId: String,
         val pointerId: Int,
         val originX: Float,
-        val originY: Float
+        val originY: Float,
+        val explicitDragAim: Boolean
     ) {
         var currentX: Float = originX
         var currentY: Float = originY
@@ -144,8 +145,17 @@ class ButtonProcessor(
     }
     private val dragFireStack = ArrayList<DragFireEntry>()
     @Volatile private var heldFirePointerActive = false
+    @Volatile private var explicitDragAimActive = false
 
-    private fun isDragFireCandidate(btn: ButtonConfig): Boolean {
+    private fun isExplicitDragAim(btn: ButtonConfig): Boolean {
+        val mode = (btn.mode as ButtonMode?) ?: ButtonMode.HOLD
+        if (mode != ButtonMode.HOLD) return false
+        if (btn.role == ButtonRole.AIM_JOYSTICK) return false
+        if (btn.swipeEndX != null && btn.swipeEndY != null) return false
+        return btn.dragToAim
+    }
+
+    private fun isLegacyFireDrag(btn: ButtonConfig): Boolean {
         val mode = (btn.mode as ButtonMode?) ?: ButtonMode.HOLD
         if (mode != ButtonMode.HOLD) return false
         if (btn.role == ButtonRole.AIM_JOYSTICK) return false
@@ -153,6 +163,9 @@ class ButtonProcessor(
         val key = canonicalGamepadKey(btn.gamepadButton)
         return isFireButtonStatic(btn) || key == "BUTTON_R2" || key == "TRIGGER_R2"
     }
+
+    private fun isDragFireCandidate(btn: ButtonConfig): Boolean =
+        isExplicitDragAim(btn) || isLegacyFireDrag(btn)
 
     // Lock-free atomic counters for ultra-fast 240Hz engine queries
     private val activeFireCount = AtomicInteger(0)
@@ -203,6 +216,7 @@ class ButtonProcessor(
                 }
             }
             heldFirePointerActive = dragFireStack.isNotEmpty()
+            explicitDragAimActive = dragFireStack.any { it.explicitDragAim }
 
             // Nettoie également les taps asynchrones et rapid fire en cours pour les boutons supprimés
             for (slot in pendingTapSlots) {
@@ -470,10 +484,12 @@ class ButtonProcessor(
                     ButtonMode.HOLD -> {
                         injector.touchDown(pid, tx, ty)
                         if (isDragFireCandidate(btn)) {
+                            val explicit = isExplicitDragAim(btn)
                             synchronized(lock) {
                                 dragFireStack.removeAll { it.btnId == btn.id }
-                                dragFireStack.add(DragFireEntry(btn.id, pid, tx, ty))
+                                dragFireStack.add(DragFireEntry(btn.id, pid, tx, ty, explicit))
                                 heldFirePointerActive = true
+                                if (explicit) explicitDragAimActive = true
                             }
                         }
                     }
@@ -554,6 +570,7 @@ class ButtonProcessor(
                     if (dragIdx >= 0) {
                         removedDrag = dragFireStack.removeAt(dragIdx)
                         heldFirePointerActive = dragFireStack.isNotEmpty()
+                        explicitDragAimActive = dragFireStack.any { it.explicitDragAim }
                     }
                     pointerId = activePointers.remove(btn.id)
                     pointerId?.let {
@@ -644,6 +661,7 @@ class ButtonProcessor(
             }
             dragFireStack.clear()
             heldFirePointerActive = false
+            explicitDragAimActive = false
             activePointers.clear()
             freePointers.clear()
             freePointers.addAll(POINTER_BUTTON_START until MAX_POINTERS)
@@ -698,14 +716,23 @@ class ButtonProcessor(
     /** True if a HOLD fire/R2 button is currently pressed and eligible for drag-to-aim. */
     fun hasHeldFirePointer(): Boolean = heldFirePointerActive
 
+    /** True if any currently held HOLD button has explicit per-button `dragToAim = true`. */
+    fun hasExplicitDragAimPointer(): Boolean = explicitDragAimActive
+
     /**
      * Engine thread: drags the currently held fire/R2 button's own touch pointer by ([dx], [dy]) px.
-     * When the finger hits the screen edge, lifts for 1 frame and re-presses at the Fire button origin
+     * When [explicitOnly] is true, only buttons with `dragToAim = true` are dragged (so e.g. R2 Gas
+     * stays stationary while R1 Car Shoot aims).
+     * When the finger hits the screen edge, lifts for 1 frame and re-presses at the button origin
      * so continuous 360° aiming works even near the right edge of the screen.
      */
-    fun dragHeldFirePointer(dx: Float, dy: Float) {
+    fun dragHeldFirePointer(dx: Float, dy: Float, explicitOnly: Boolean = false) {
         synchronized(lock) {
-            val entry = dragFireStack.lastOrNull() ?: return
+            val entry = if (explicitOnly) {
+                dragFireStack.lastOrNull { it.explicitDragAim }
+            } else {
+                dragFireStack.lastOrNull { it.explicitDragAim } ?: dragFireStack.lastOrNull()
+            } ?: return
             if (entry.recenterGapFrames > 0) {
                 entry.recenterGapFrames--
                 if (entry.recenterGapFrames == 0) {

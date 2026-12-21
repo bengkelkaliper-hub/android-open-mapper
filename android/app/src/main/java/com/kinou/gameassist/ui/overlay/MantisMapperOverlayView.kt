@@ -59,9 +59,21 @@ class MantisMapperOverlayView(
     private val btnSaveRect = RectF()
     private val btnCloseRect = RectF()
 
-    // Bottom quick chip for selected button (HOLD/TAP) & R2 Fire Aim mode
+    // Bottom quick chips for selected button (Mode, Per-button Drag-Aim, Multi-Touch)
     private val btnModeToggleRect = RectF()
     private val btnFireAimToggleRect = RectF()
+    private val btnMultiTouchRect = RectF()
+    private val multiLinkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xAA00F0FF.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f * density
+        pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+    }
+
+    private fun isEffectiveDragAim(btn: ButtonConfig): Boolean {
+        val key = btn.gamepadButton.trim().uppercase()
+        return btn.dragToAim || (profile.camera.dragFireToAim && (key == "BUTTON_R2" || key == "TRIGGER_R2" || btn.role == ButtonRole.FIRE))
+    }
 
     private val barBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xE80A0E16.toInt()
@@ -303,13 +315,28 @@ class MantisMapperOverlayView(
             drawControlCircle(canvas, cx, cy, cr, modeTag, "Sens ${String.format("%.1fx", cam.sensitivityX)}", camFillPaint, camStrokePaint, selectedItem == "CAMERA")
         }
 
-        // 3. Draw Buttons
+        // 3. Draw Buttons (+ multi-touch dashed links)
+        val buttonGroups = profile.buttons.groupBy { it.gamepadButton.trim().uppercase() }
+        for ((_, group) in buttonGroups) {
+            if (group.size > 1) {
+                for (i in 0 until group.size - 1) {
+                    val (x1, y1) = resolvePos(group[i].x, group[i].y, group[i].anchor, w, h)
+                    val (x2, y2) = resolvePos(group[i + 1].x, group[i + 1].y, group[i + 1].anchor, w, h)
+                    canvas.drawLine(x1, y1, x2, y2, multiLinkPaint)
+                }
+            }
+        }
         for (b in profile.buttons) {
             val (bx, by) = resolvePos(b.x, b.y, b.anchor, w, h)
             val br = b.radius * h
             val isSel = b === selectedItem
-            val keyShort = b.gamepadButton.replace("BUTTON_", "").replace("TRIGGER_", "")
-            val sub = if (b.switchToLayerId != null) "${b.label} ⇄" else b.label
+            val canonicalKey = b.gamepadButton.trim().uppercase()
+            val group = buttonGroups[canonicalKey].orEmpty()
+            val multiIdx = if (group.size > 1) group.indexOfFirst { it === b } + 1 else 0
+            val baseKey = b.gamepadButton.replace("BUTTON_", "").replace("TRIGGER_", "")
+            val keyShort = if (multiIdx > 0) "$baseKey #$multiIdx" else baseKey
+            val baseSub = if (b.switchToLayerId != null) "${b.label} ⇄" else b.label
+            val sub = if (isEffectiveDragAim(b)) "🎯 $baseSub" else baseSub
             drawControlCircle(
                 canvas, bx, by, br,
                 keyShort, sub,
@@ -326,6 +353,7 @@ class MantisMapperOverlayView(
         if (isPlacingButton) {
             btnModeToggleRect.setEmpty()
             btnFireAimToggleRect.setEmpty()
+            btnMultiTouchRect.setEmpty()
             val bw = 310f * density
             val bh = 30f * density
             val br = RectF((w - bw) * 0.5f, 54f * density, (w + bw) * 0.5f, 54f * density + bh)
@@ -335,43 +363,37 @@ class MantisMapperOverlayView(
         } else {
             val selBtn = selectedItem as? ButtonConfig
             if (selBtn != null) {
-                val isFireOrR2 = selBtn.gamepadButton == "BUTTON_R2" ||
-                    selBtn.gamepadButton == "TRIGGER_R2" ||
-                    selBtn.role == ButtonRole.FIRE
                 val bh = 32f * density
                 val top = h - bh - 14f * density
-                if (isFireOrR2) {
-                    val w1 = 205f * density
-                    val w2 = 150f * density
-                    val gap = 8f * density
-                    val startX = (w - (w1 + gap + w2)) * 0.5f
-                    btnModeToggleRect.set(startX, top, startX + w1, top + bh)
-                    btnFireAimToggleRect.set(startX + w1 + gap, top, startX + w1 + gap + w2, top + bh)
-                    drawPill(
-                        canvas, btnModeToggleRect,
-                        "${selBtn.gamepadButton.replace("BUTTON_", "")} · Mode: ${selBtn.mode.name}",
-                        0xFF00F0FF.toInt()
-                    )
-                    val isDrag = profile.camera.dragFireToAim
-                    drawPill(
-                        canvas, btnFireAimToggleRect,
-                        if (isDrag) "🎯 R2: Geser Aim" else "🎯 R2: Normal",
-                        if (isDrag) 0xFF00FF66.toInt() else 0xFFFFAA00.toInt(),
-                        filled = isDrag
-                    )
-                } else {
-                    btnFireAimToggleRect.setEmpty()
-                    val bw = 290f * density
-                    btnModeToggleRect.set((w - bw) * 0.5f, top, (w + bw) * 0.5f, top + bh)
-                    drawPill(
-                        canvas, btnModeToggleRect,
-                        "${selBtn.gamepadButton.replace("BUTTON_", "")} · Mode: ${selBtn.mode.name} (Tekan tombol stik / tap)",
-                        0xFF00F0FF.toInt()
-                    )
-                }
+                val w1 = 165f * density
+                val w2 = 132f * density
+                val w3 = 92f * density
+                val gap = 8f * density
+                val startX = (w - (w1 + gap + w2 + gap + w3)) * 0.5f
+                btnModeToggleRect.set(startX, top, startX + w1, top + bh)
+                btnFireAimToggleRect.set(startX + w1 + gap, top, startX + w1 + gap + w2, top + bh)
+                btnMultiTouchRect.set(startX + w1 + gap + w2 + gap, top, startX + w1 + gap + w2 + gap + w3, top + bh)
+                drawPill(
+                    canvas, btnModeToggleRect,
+                    "${selBtn.gamepadButton.replace("BUTTON_", "")} · ${selBtn.mode.name}",
+                    0xFF00F0FF.toInt()
+                )
+                val isDrag = isEffectiveDragAim(selBtn)
+                drawPill(
+                    canvas, btnFireAimToggleRect,
+                    if (isDrag) "🎯 Aim: ON" else "🎯 Aim: OFF",
+                    if (isDrag) 0xFF00FF66.toInt() else 0xFFFFAA00.toInt(),
+                    filled = isDrag
+                )
+                drawPill(
+                    canvas, btnMultiTouchRect,
+                    "+ Multi",
+                    0xFFBB86FC.toInt()
+                )
             } else {
                 btnModeToggleRect.setEmpty()
                 btnFireAimToggleRect.setEmpty()
+                btnMultiTouchRect.setEmpty()
             }
         }
     }
@@ -573,10 +595,47 @@ class MantisMapperOverlayView(
                     }
                 }
                 if (btnFireAimToggleRect.contains(tx, ty)) {
-                    profile.camera.dragFireToAim = !profile.camera.dragFireToAim
-                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    invalidate()
-                    return true
+                    val selBtn = selectedItem as? ButtonConfig
+                    if (selBtn != null) {
+                        val nextOn = !isEffectiveDragAim(selBtn)
+                        selBtn.dragToAim = nextOn
+                        if (nextOn) {
+                            selBtn.mode = ButtonMode.HOLD
+                        } else {
+                            val key = selBtn.gamepadButton.trim().uppercase()
+                            if (key == "BUTTON_R2" || key == "TRIGGER_R2" || selBtn.role == ButtonRole.FIRE) {
+                                profile.camera.dragFireToAim = false
+                            }
+                        }
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        invalidate()
+                        return true
+                    }
+                }
+                if (btnMultiTouchRect.contains(tx, ty)) {
+                    val selBtn = selectedItem as? ButtonConfig
+                    if (selBtn != null && profile.buttons.size < 50) {
+                        val (curPx, curPy) = resolvePos(selBtn.x, selBtn.y, selBtn.anchor, w, h)
+                        val nextNormX = ((curPx / w) + 0.08f).let { if (it > 0.92f) (curPx / w) - 0.08f else it }.coerceIn(0.06f, 0.94f)
+                        val nextNormY = (curPy / h).coerceIn(0.10f, 0.90f)
+                        val clone = ButtonConfig(
+                            id = "mantis_${UUID.randomUUID().toString().take(6)}",
+                            label = selBtn.label,
+                            gamepadButton = selBtn.gamepadButton,
+                            x = nextNormX,
+                            y = nextNormY,
+                            radius = selBtn.radius,
+                            mode = selBtn.mode,
+                            role = ButtonRole.NORMAL,
+                            anchor = null,
+                            dragToAim = false
+                        )
+                        profile.buttons.add(clone)
+                        selectedItem = clone
+                        performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        invalidate()
+                        return true
+                    }
                 }
 
                 // 4. Hit-test buttons
