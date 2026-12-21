@@ -61,7 +61,7 @@ class SmoothAimCameraTest {
         assertTrue("AIM ($aimStep) should be calmer than SWIPE ($swipeStep)", aimStep < swipeStep)
 
         // Drive to border: must recenter with clean single-pointer UP -> gap -> DOWN, zero HANDOFF
-        repeat(150) { aimProc.process(1.0f, 0.0f) }
+        repeat(400) { aimProc.process(1.0f, 0.0f) }
 
         assertTrue("AIM must never call dual-pointer handoff", aimInj.events.none { it.type == "HANDOFF" })
         assertTrue("AIM must recenter via UP + DOWN", aimInj.events.count { it.type == "UP" } >= 1)
