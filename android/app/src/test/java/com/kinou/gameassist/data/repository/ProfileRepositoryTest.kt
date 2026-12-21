@@ -384,4 +384,23 @@ class ProfileRepositoryTest {
 
         assertEquals(repo.createDefaultCodmProfile().buttons.size, created.buttons.size)
     }
+
+    @Test
+    fun twoLayerProfilePreservesCameraEnabledAndYLayerSwitch() {
+        val dir = tempFolder.newFolder("two_layer_cam")
+        val repo = ProfileRepository(TestContext(dir))
+        val preset = repo.createPayback3PresetProfile()
+        val onFoot = preset.layers.first { it.id == "on_foot" }
+        val driving = preset.layers.first { it.id == "driving" }
+
+        onFoot.buttons.first { it.gamepadButton == "BUTTON_Y" }.switchToLayerId = "driving"
+        driving.camera = onFoot.camera.copy(enabled = true)
+        assertTrue(repo.saveProfile(preset))
+
+        val loaded = ProfileRepository(TestContext(dir)).getProfile(preset.id)!!
+        val loadedOnFoot = loaded.layers.first { it.id == "on_foot" }
+        val loadedDriving = loaded.layers.first { it.id == "driving" }
+        assertEquals("driving", loadedOnFoot.buttons.first { it.gamepadButton == "BUTTON_Y" }.switchToLayerId)
+        assertTrue(loadedDriving.camera.enabled)
+    }
 }

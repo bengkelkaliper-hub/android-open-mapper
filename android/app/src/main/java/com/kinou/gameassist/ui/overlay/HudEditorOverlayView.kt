@@ -17,7 +17,9 @@ import com.kinou.gameassist.data.model.CameraMode
 import com.kinou.gameassist.data.model.ButtonConfig
 import com.kinou.gameassist.data.model.ButtonMode
 import com.kinou.gameassist.data.model.ButtonRole
+import com.kinou.gameassist.data.model.GameLayer
 import com.kinou.gameassist.data.model.GameProfile
+import com.kinou.gameassist.data.model.JoystickConfig
 import com.kinou.gameassist.data.repository.ScreenshotManager
 import com.kinou.gameassist.engine.ButtonProcessor
 import com.kinou.gameassist.engine.SafeAreaCoordResolver
@@ -80,8 +82,52 @@ class HudEditorOverlayView(
         layer.buttons = profile.buttons.map { it.copy() }.toMutableList()
     }
 
+    private fun otherLayerId(): String? {
+        if (profile.layers.size <= 1) return null
+        return profile.layers[(activeLayerIndex + 1) % profile.layers.size].id
+    }
+
     private fun switchActiveLayer() {
-        if (profile.layers.size <= 1) return
+        if (profile.layers.isEmpty()) {
+            val onFootButtons = profile.buttons.map { it.copy() }.toMutableList()
+            if (onFootButtons.none { it.switchToLayerId == "driving" }) {
+                onFootButtons.firstOrNull {
+                    ButtonProcessor.canonicalGamepadKey(it.gamepadButton) == "BUTTON_Y"
+                }?.let {
+                    it.switchToLayerId = "driving"
+                    it.switchLayerDelayMs = 120L
+                }
+            }
+            val onFoot = GameLayer(
+                id = "on_foot",
+                name = "On-Foot",
+                joystick = profile.joystick.copy(),
+                camera = profile.camera.copy(),
+                buttons = onFootButtons
+            )
+            val driving = GameLayer(
+                id = "driving",
+                name = "Driving",
+                joystick = JoystickConfig(
+                    enabled = true,
+                    centerX = 0.30f, centerY = -0.22f,
+                    radius = 0.13f, deadzone = 0.14f, raaKeepAlive = false,
+                    anchor = "BOTTOM_LEFT",
+                    pwmSteeringEnabled = true,
+                    pwmLeftX = 0.18f, pwmLeftY = -0.20f,
+                    pwmRightX = 0.44f, pwmRightY = -0.20f
+                ),
+                camera = CameraConfig(enabled = false),
+                buttons = mutableListOf(
+                    ButtonConfig("drv_gas", "Gas", "BUTTON_R2", -0.16f, -0.22f, 0.055f, ButtonMode.HOLD, ButtonRole.NORMAL, anchor = "BOTTOM_RIGHT"),
+                    ButtonConfig("drv_brk", "Brake", "BUTTON_L2", -0.34f, -0.22f, 0.050f, ButtonMode.HOLD, ButtonRole.NORMAL, anchor = "BOTTOM_RIGHT"),
+                    ButtonConfig("drv_exit", "Exit", "BUTTON_Y", -0.22f, 0.20f, 0.045f, ButtonMode.TAP, ButtonRole.NORMAL, anchor = "TOP_RIGHT", switchToLayerId = "on_foot", switchLayerDelayMs = 120L)
+                )
+            )
+            profile.layers = mutableListOf(onFoot, driving)
+            profile.defaultLayerId = "on_foot"
+            activeLayerIndex = 0
+        }
         flushWorkingProfileIntoActiveLayer()
         val nextIdx = (activeLayerIndex + 1) % profile.layers.size
         loadLayerIntoWorkingProfile(nextIdx)
@@ -375,6 +421,7 @@ class HudEditorOverlayView(
     internal val btnCloseRect = RectF() // internal: read by the e2e tests
     internal val btnSaveRect = RectF()
     internal val btnLayerRect = RectF()
+    private val btnCamToggleRect = RectF()
     private val btnHideRect = RectF()
     private val btnStrafeRect = RectF()
     private val btnRecoilRect = RectF()
@@ -441,6 +488,8 @@ class HudEditorOverlayView(
     internal val btnDelRect = RectF()
     private val btnDragAimRect = RectF()
     private val btnMultiTouchRect = RectF()
+    private val btnSwitchLayerRect = RectF()
+    private val btnCamApplyAllRect = RectF()
     private val multiLinkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xAA00F0FF.toInt()
         style = Paint.Style.STROKE
@@ -657,7 +706,8 @@ class HudEditorOverlayView(
             val multiIdx = if (group.size > 1) group.indexOfFirst { it === b } + 1 else 0
             val baseKey = b.gamepadButton.replace("BUTTON_", "").replace("TRIGGER_", "")
             val displayKey = if (multiIdx > 0) "$baseKey #$multiIdx" else baseKey
-            val labelText = if (isEffectiveDragAim(b)) "🎯 ${b.label}" else b.label
+            val baseLabel = if (b.switchToLayerId != null) "${b.label} ⇄" else b.label
+            val labelText = if (isEffectiveDragAim(b)) "🎯 $baseLabel" else baseLabel
             canvas.drawText(displayKey, bx, by - 6f, textPaint)
             canvas.drawText(labelText, bx, by + 18f, subTextPaint)
 
@@ -717,6 +767,8 @@ class HudEditorOverlayView(
             // Clear top bar action button rects so touches don't hit them
             btnCloseRect.setEmpty()
             btnSaveRect.setEmpty()
+            btnLayerRect.setEmpty()
+            btnCamToggleRect.setEmpty()
             btnHideRect.setEmpty()
             btnStrafeRect.setEmpty()
             btnRecoilRect.setEmpty()
@@ -822,8 +874,21 @@ class HudEditorOverlayView(
                 116f, 13.5f, 0xFF1E2838.toInt(), 0xFF00FF66.toInt(), 0xFF00FF66.toInt(), btnLayerRect
             )
         } else {
-            btnLayerRect.setEmpty()
+            buttons += spec(
+                "+ Layer 2 ⇄",
+                104f, 13.5f, 0xFF1E2838.toInt(), 0xFFBB86FC.toInt(), 0xFFBB86FC.toInt(), btnLayerRect
+            )
         }
+
+        val camOn = profile.camera.enabled
+        buttons += spec(
+            if (camOn) "📷 Cam: ON" else "📷 Cam: OFF",
+            98f, 13.5f,
+            if (camOn) 0xFFFFAA00.toInt() else 0xFF1E2633.toInt(),
+            if (camOn) Color.BLACK else Color.WHITE,
+            if (camOn) 0xFFFFAA00.toInt() else 0xFF445566.toInt(),
+            btnCamToggleRect
+        )
 
         val strafeActive = profile.joystick.jiggleStrafe
         buttons += spec(
@@ -1027,6 +1092,21 @@ class HudEditorOverlayView(
                 0xFFBB86FC.toInt(),
                 btnMultiTouchRect
             )
+
+            if (profile.layers.size > 1) {
+                val linked = btn.switchToLayerId != null
+                buttons += spec(
+                    if (linked) "⇄ Layer: ON" else "⇄ Layer: OFF",
+                    96f * density, 12f * density,
+                    if (linked) 0xFF00FF66.toInt() else 0xFF2B2248.toInt(),
+                    if (linked) Color.BLACK else 0xFFBB86FC.toInt(),
+                    if (linked) 0xFF00FF66.toInt() else 0xFFBB86FC.toInt(),
+                    btnSwitchLayerRect
+                )
+            } else {
+                btnSwitchLayerRect.setEmpty()
+            }
+            btnCamApplyAllRect.setEmpty()
             btnJoyStrafeRect.setEmpty()
         } else if (isJoystickSelected) {
             btnRoleRect.setEmpty()
@@ -1035,6 +1115,8 @@ class HudEditorOverlayView(
             btnAssignRect.setEmpty()
             btnDragAimRect.setEmpty()
             btnMultiTouchRect.setEmpty()
+            btnSwitchLayerRect.setEmpty()
+            btnCamApplyAllRect.setEmpty()
             btnCamRecoilRect.setEmpty()
             btnCamRecoilIncRect.setEmpty()
             btnCamRecoilDecRect.setEmpty()
@@ -1059,7 +1141,21 @@ class HudEditorOverlayView(
             btnAssignRect.setEmpty()
             btnDragAimRect.setEmpty()
             btnMultiTouchRect.setEmpty()
+            btnSwitchLayerRect.setEmpty()
             btnJoyStrafeRect.setEmpty()
+
+            if (profile.layers.size > 1) {
+                buttons += spec(
+                    "📋 Semua Layer",
+                    118f * density, 12f * density,
+                    0xFFFFAA00.toInt(),
+                    Color.BLACK,
+                    0xFFFFAA00.toInt(),
+                    btnCamApplyAllRect
+                )
+            } else {
+                btnCamApplyAllRect.setEmpty()
+            }
 
             val recoilActive = profile.camera.antiRecoilEnabled
             val recoilLabel = if (recoilActive) context.getString(R.string.overlay_recoil_on) else context.getString(R.string.overlay_recoil_off)
@@ -1095,6 +1191,8 @@ class HudEditorOverlayView(
             btnAssignRect.setEmpty()
             btnDragAimRect.setEmpty()
             btnMultiTouchRect.setEmpty()
+            btnSwitchLayerRect.setEmpty()
+            btnCamApplyAllRect.setEmpty()
             btnJoyStrafeRect.setEmpty()
             btnCamRecoilRect.setEmpty()
             btnCamRecoilIncRect.setEmpty()
@@ -1380,6 +1478,27 @@ class HudEditorOverlayView(
                         return true
                     }
 
+                    // 📷 Per-Layer Camera Zone ON/OFF
+                    if (btnCamToggleRect.contains(tx, ty)) {
+                        val cam = profile.camera
+                        if (!cam.enabled) {
+                            val donor = profile.layers.firstOrNull { it.camera.enabled }?.camera
+                            if (donor != null) {
+                                cam.rectX1 = donor.rectX1; cam.rectY1 = donor.rectY1
+                                cam.rectX2 = donor.rectX2; cam.rectY2 = donor.rectY2
+                                cam.mode = donor.mode
+                                cam.sensitivityX = donor.sensitivityX; cam.sensitivityY = donor.sensitivityY
+                                cam.smoothing = donor.smoothing; cam.deadzone = donor.deadzone
+                            }
+                            cam.enabled = true
+                        } else {
+                            cam.enabled = false
+                        }
+                        performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        invalidate()
+                        return true
+                    }
+
                     // ⚡ Strafe Quick Toggle
                     if (btnStrafeRect.contains(tx, ty)) {
                         profile.joystick.jiggleStrafe = !profile.joystick.jiggleStrafe
@@ -1578,6 +1697,15 @@ class HudEditorOverlayView(
                             }
                             return true
                         }
+
+                        // Per-button Layer Switch link toggle
+                        if (btnSwitchLayerRect.contains(tx, ty)) {
+                            btn.switchToLayerId = if (btn.switchToLayerId == null) otherLayerId() else null
+                            btn.switchLayerDelayMs = 120L
+                            performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            invalidate()
+                            return true
+                        }
                     }
 
                     // ⚡ Joystick Strafe Toggle
@@ -1605,6 +1733,18 @@ class HudEditorOverlayView(
                         if (btnCamRecoilIncRect.contains(tx, ty)) {
                             profile.camera.antiRecoilSpeed = Math.round((profile.camera.antiRecoilSpeed + 0.2f).coerceIn(0.1f, 10.0f) * 10f) / 10f
                             performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            invalidate()
+                            return true
+                        }
+                        if (btnCamApplyAllRect.contains(tx, ty)) {
+                            flushWorkingProfileIntoActiveLayer()
+                            val camCopy = profile.camera.copy(enabled = true)
+                            profile.camera.enabled = true
+                            for (layer in profile.layers) {
+                                layer.camera = camCopy.copy()
+                            }
+                            performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            android.widget.Toast.makeText(context, "✓ Kamera Zone diterapkan ke semua layer!", android.widget.Toast.LENGTH_SHORT).show()
                             invalidate()
                             return true
                         }
@@ -1925,6 +2065,10 @@ class HudEditorOverlayView(
         }
 
         target.gamepadButton = candidate
+        if (candidate == "BUTTON_Y" && profile.layers.size > 1 && profile.buttons.none { it.switchToLayerId != null }) {
+            target.switchToLayerId = otherLayerId()
+            target.switchLayerDelayMs = 120L
+        }
         performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         invalidate()
     }

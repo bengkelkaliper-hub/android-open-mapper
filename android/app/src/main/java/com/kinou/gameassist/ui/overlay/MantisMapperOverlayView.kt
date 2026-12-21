@@ -59,10 +59,12 @@ class MantisMapperOverlayView(
     private val btnSaveRect = RectF()
     private val btnCloseRect = RectF()
 
-    // Bottom quick chips for selected button (Mode, Per-button Drag-Aim, Multi-Touch)
+    // Bottom quick chips for selected button (Mode, Per-button Drag-Aim, Multi-Touch, Layer Switch)
     private val btnModeToggleRect = RectF()
     private val btnFireAimToggleRect = RectF()
     private val btnMultiTouchRect = RectF()
+    private val btnSwitchLayerRect = RectF()
+    private val btnCamApplyAllRect = RectF()
     private val multiLinkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xAA00F0FF.toInt()
         style = Paint.Style.STROKE
@@ -212,14 +214,28 @@ class MantisMapperOverlayView(
         l.buttons = profile.buttons.map { it.copy() }.toMutableList()
     }
 
+    private fun otherLayerId(): String? {
+        if (profile.layers.size <= 1) return null
+        return profile.layers[(activeLayerIndex + 1) % profile.layers.size].id
+    }
+
     private fun switchOrCreateDrivingLayer() {
         if (profile.layers.isEmpty()) {
+            val onFootButtons = profile.buttons.map { it.copy() }.toMutableList()
+            if (onFootButtons.none { it.switchToLayerId == "driving" }) {
+                onFootButtons.firstOrNull {
+                    it.gamepadButton.trim().uppercase() == "BUTTON_Y"
+                }?.let {
+                    it.switchToLayerId = "driving"
+                    it.switchLayerDelayMs = 120L
+                }
+            }
             val onFoot = GameLayer(
                 id = "on_foot",
                 name = "On-Foot",
                 joystick = profile.joystick.copy(),
                 camera = profile.camera.copy(),
-                buttons = profile.buttons.map { it.copy() }.toMutableList()
+                buttons = onFootButtons
             )
             val driving = GameLayer(
                 id = "driving",
@@ -354,6 +370,8 @@ class MantisMapperOverlayView(
             btnModeToggleRect.setEmpty()
             btnFireAimToggleRect.setEmpty()
             btnMultiTouchRect.setEmpty()
+            btnSwitchLayerRect.setEmpty()
+            btnCamApplyAllRect.setEmpty()
             val bw = 310f * density
             val bh = 30f * density
             val br = RectF((w - bw) * 0.5f, 54f * density, (w + bw) * 0.5f, 54f * density + bh)
@@ -363,13 +381,17 @@ class MantisMapperOverlayView(
         } else {
             val selBtn = selectedItem as? ButtonConfig
             if (selBtn != null) {
+                btnCamApplyAllRect.setEmpty()
                 val bh = 32f * density
                 val top = h - bh - 14f * density
-                val w1 = 165f * density
-                val w2 = 132f * density
-                val w3 = 92f * density
-                val gap = 8f * density
-                val startX = (w - (w1 + gap + w2 + gap + w3)) * 0.5f
+                val hasMultiLayer = profile.layers.size > 1
+                val w1 = 136f * density
+                val w2 = 112f * density
+                val w3 = 76f * density
+                val w4 = if (hasMultiLayer) 106f * density else 0f
+                val gap = 6f * density
+                val totalW = w1 + gap + w2 + gap + w3 + (if (hasMultiLayer) gap + w4 else 0f)
+                val startX = (w - totalW) * 0.5f
                 btnModeToggleRect.set(startX, top, startX + w1, top + bh)
                 btnFireAimToggleRect.set(startX + w1 + gap, top, startX + w1 + gap + w2, top + bh)
                 btnMultiTouchRect.set(startX + w1 + gap + w2 + gap, top, startX + w1 + gap + w2 + gap + w3, top + bh)
@@ -390,10 +412,35 @@ class MantisMapperOverlayView(
                     "+ Multi",
                     0xFFBB86FC.toInt()
                 )
+                if (hasMultiLayer) {
+                    val lStart = btnMultiTouchRect.right + gap
+                    btnSwitchLayerRect.set(lStart, top, lStart + w4, top + bh)
+                    val linked = selBtn.switchToLayerId != null
+                    drawPill(
+                        canvas, btnSwitchLayerRect,
+                        if (linked) "⇄ Layer: ON" else "⇄ Layer: OFF",
+                        if (linked) 0xFF00FF66.toInt() else 0xFFBB86FC.toInt(),
+                        filled = linked
+                    )
+                } else {
+                    btnSwitchLayerRect.setEmpty()
+                }
+            } else if (selectedItem == "CAMERA" && profile.layers.size > 1) {
+                btnModeToggleRect.setEmpty()
+                btnFireAimToggleRect.setEmpty()
+                btnMultiTouchRect.setEmpty()
+                btnSwitchLayerRect.setEmpty()
+                val bw = 260f * density
+                val bh = 32f * density
+                val top = h - bh - 14f * density
+                btnCamApplyAllRect.set((w - bw) * 0.5f, top, (w + bw) * 0.5f, top + bh)
+                drawPill(canvas, btnCamApplyAllRect, "📋 Terapkan Kamera ke Semua Layer", 0xFFFFAA00.toInt(), filled = true)
             } else {
                 btnModeToggleRect.setEmpty()
                 btnFireAimToggleRect.setEmpty()
                 btnMultiTouchRect.setEmpty()
+                btnSwitchLayerRect.setEmpty()
+                btnCamApplyAllRect.setEmpty()
             }
         }
     }
@@ -437,12 +484,19 @@ class MantisMapperOverlayView(
         place(42f, btnPlusRect, "+", 0xFF00FF66.toInt(), isPlacingButton)
         place(42f, btnMinusRect, "-", 0xFFFF3366.toInt())
 
-        val modeLabel = when (profile.camera.mode) {
+        val modeLabel = if (!profile.camera.enabled) {
+            "Cam OFF"
+        } else when (profile.camera.mode) {
             CameraMode.AIM -> "Aim"
             CameraMode.JOYSTICK -> "Joy"
             CameraMode.SWIPE -> "Swp"
         }
-        place(52f, btnCamModeRect, "$modeLabel", 0xFFFFAA00.toInt())
+        place(
+            62f,
+            btnCamModeRect,
+            modeLabel,
+            if (profile.camera.enabled) 0xFFFFAA00.toInt() else 0xFF8899AA.toInt()
+        )
         place(32f, btnSensDecRect, "◀", 0xFFFFAA00.toInt())
         place(32f, btnSensIncRect, "▶", 0xFFFFAA00.toInt())
 
@@ -511,11 +565,23 @@ class MantisMapperOverlayView(
                             invalidate()
                         }
                         btnCamModeRect.contains(tx, ty) -> {
-                            profile.camera.enabled = true
-                            profile.camera.mode = when (profile.camera.mode) {
-                                CameraMode.AIM -> CameraMode.JOYSTICK
-                                CameraMode.JOYSTICK -> CameraMode.SWIPE
-                                CameraMode.SWIPE -> CameraMode.AIM
+                            val cam = profile.camera
+                            if (!cam.enabled) {
+                                val donor = profile.layers.firstOrNull { it.camera.enabled }?.camera
+                                if (donor != null) {
+                                    cam.rectX1 = donor.rectX1; cam.rectY1 = donor.rectY1
+                                    cam.rectX2 = donor.rectX2; cam.rectY2 = donor.rectY2
+                                    cam.sensitivityX = donor.sensitivityX; cam.sensitivityY = donor.sensitivityY
+                                    cam.smoothing = donor.smoothing; cam.deadzone = donor.deadzone
+                                }
+                                cam.enabled = true
+                                cam.mode = CameraMode.AIM
+                            } else {
+                                when (cam.mode) {
+                                    CameraMode.AIM -> cam.mode = CameraMode.JOYSTICK
+                                    CameraMode.JOYSTICK -> cam.mode = CameraMode.SWIPE
+                                    CameraMode.SWIPE -> cam.enabled = false
+                                }
                             }
                             performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             invalidate()
@@ -612,30 +678,27 @@ class MantisMapperOverlayView(
                         return true
                     }
                 }
-                if (btnMultiTouchRect.contains(tx, ty)) {
+                if (btnSwitchLayerRect.contains(tx, ty)) {
                     val selBtn = selectedItem as? ButtonConfig
-                    if (selBtn != null && profile.buttons.size < 50) {
-                        val (curPx, curPy) = resolvePos(selBtn.x, selBtn.y, selBtn.anchor, w, h)
-                        val nextNormX = ((curPx / w) + 0.08f).let { if (it > 0.92f) (curPx / w) - 0.08f else it }.coerceIn(0.06f, 0.94f)
-                        val nextNormY = (curPy / h).coerceIn(0.10f, 0.90f)
-                        val clone = ButtonConfig(
-                            id = "mantis_${UUID.randomUUID().toString().take(6)}",
-                            label = selBtn.label,
-                            gamepadButton = selBtn.gamepadButton,
-                            x = nextNormX,
-                            y = nextNormY,
-                            radius = selBtn.radius,
-                            mode = selBtn.mode,
-                            role = ButtonRole.NORMAL,
-                            anchor = null,
-                            dragToAim = false
-                        )
-                        profile.buttons.add(clone)
-                        selectedItem = clone
+                    if (selBtn != null) {
+                        selBtn.switchToLayerId = if (selBtn.switchToLayerId == null) otherLayerId() else null
+                        selBtn.switchLayerDelayMs = 120L
                         performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                         invalidate()
                         return true
                     }
+                }
+                if (btnCamApplyAllRect.contains(tx, ty)) {
+                    flushLayer()
+                    val camCopy = profile.camera.copy(enabled = true)
+                    profile.camera.enabled = true
+                    for (layer in profile.layers) {
+                        layer.camera = camCopy.copy()
+                    }
+                    performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    android.widget.Toast.makeText(context, "✓ Kamera Zone diterapkan ke semua layer!", android.widget.Toast.LENGTH_SHORT).show()
+                    invalidate()
+                    return true
                 }
 
                 // 4. Hit-test buttons
@@ -755,6 +818,10 @@ class MantisMapperOverlayView(
         val keyName = keyCodeToGamepadName(keyCode) ?: return super.onKeyDown(keyCode, event)
         sel.gamepadButton = keyName
         sel.label = keyName.replace("BUTTON_", "")
+        if (keyName == "BUTTON_Y" && profile.layers.size > 1 && profile.buttons.none { it.switchToLayerId != null }) {
+            sel.switchToLayerId = otherLayerId()
+            sel.switchLayerDelayMs = 120L
+        }
         performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         invalidate()
         return true

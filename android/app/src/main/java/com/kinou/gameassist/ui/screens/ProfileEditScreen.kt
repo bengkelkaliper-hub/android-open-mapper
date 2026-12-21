@@ -286,6 +286,30 @@ fun ProfileEditScreen(
                             }
                         )
 
+                        if (profile.layers.size > 1) {
+                            OutlinedButton(
+                                onClick = {
+                                    cameraEnabled = true
+                                    profile.camera.enabled = true
+                                    val camCopy = profile.camera.copy()
+                                    for (layer in profile.layers) {
+                                        layer.camera = camCopy.copy()
+                                    }
+                                    onSave()
+                                    Toast.makeText(context, "✓ Kamera Zone diterapkan ke semua layer!", Toast.LENGTH_SHORT).show()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    "📋 Terapkan Kamera Zone ke Semua Layer (${profile.layers.size} Layer)",
+                                    color = NeonOrange,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
                         HorizontalDivider(color = DarkCardBorder.copy(alpha = 0.5f), thickness = 1.dp)
 
                         // Right stick: swipe camera or second joystick (twin-stick games, issue #29)
