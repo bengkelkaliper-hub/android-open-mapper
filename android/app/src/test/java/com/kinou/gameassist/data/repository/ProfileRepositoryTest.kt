@@ -367,6 +367,9 @@ class ProfileRepositoryTest {
         assertTrue("no buttons", created.buttons.isEmpty())
         assertEquals("My game", created.name)
         assertEquals("com.my.game", created.packageName)
+        assertTrue("exclusive controller enabled for empty custom profiles", created.settings.exclusiveController)
+        assertFalse("RAA keep-alive disabled for empty custom profiles", created.joystick.raaKeepAlive)
+        assertEquals(com.kinou.gameassist.data.model.CameraMode.AIM, created.camera.mode)
         val reopened = ProfileRepository(TestContext(dir))
         assertTrue("saved to disk", reopened.getProfile(created.id)?.buttons?.isEmpty() == true)
     }

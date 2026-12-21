@@ -455,4 +455,5 @@
     <string name="moba_section_desc">כפתורים עם תפקיד כיוון (מוגדר בעורך ה-HUD): החזק כדי ללחוץ על ג\'ויסטיק הכיוון במשחק, הזז את המקל הימני כדי לכוון, ושחרר כדי לירות.</string>
     <string name="moba_aim_radius_label">טווח כיוון (מרחק גרירה)</string>
     <string name="moba_aim_deadzone_label">אזור מת של המקל הימני</string>
+    <string name="accessibility_gamepad_intercept_desc">מונע מכפתורי B ו-D-Pad של הבקר להפעיל חזרה או מיקוד מערכת בזמן שהמיפוי פעיל.</string>
 </resources>

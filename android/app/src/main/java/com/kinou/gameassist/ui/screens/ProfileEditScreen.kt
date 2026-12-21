@@ -971,6 +971,11 @@ fun ProfileEditScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(stringResource(R.string.aim_assist_title), fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 13.sp)
                                 Text(stringResource(R.string.aim_assist_desc), color = TextSecondary, fontSize = 11.sp)
+                                Text(
+                                    "⚠ Khusus CoD Mobile — MATIKAN untuk Payback 3 / game lain agar gerak analog kanan tidak membuat karakter jalan sendiri.",
+                                    color = NeonOrange,
+                                    fontSize = 10.sp
+                                )
                             }
                             Switch(
                                 checked = raaKeepAlive,

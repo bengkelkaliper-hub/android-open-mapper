@@ -27,6 +27,7 @@ import com.kinou.gameassist.engine.TacticalKind
 import com.kinou.gameassist.injector.ShizukuManager
 import com.kinou.gameassist.injector.ShizukuStatus
 import com.kinou.gameassist.injector.ShizukuTouchInjector
+import com.kinou.gameassist.accessibility.GamepadInterceptBridge
 import com.kinou.gameassist.automap.AutoMapPendingResult
 import com.kinou.gameassist.automap.AutoMapSessionHolder
 import com.kinou.gameassist.automap.InstantHudScanner
@@ -163,6 +164,16 @@ class OverlayService : LifecycleService() {
         engine.onLayerSwitched = { layerName ->
             showHotSwitchToast("Layer: $layerName")
         }
+        engine.onExclusiveGrabResult = { ok, _ ->
+            mainHandler.post {
+                val msg = if (ok) {
+                    "🔒 Gamepad dikunci eksklusif (B/Analog asli diblokir)"
+                } else {
+                    "⚠ Kunci eksklusif gagal, aktifkan Accessibility Blocker"
+                }
+                android.widget.Toast.makeText(applicationContext, msg, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
         engine.onTacticalToggle = { event ->
             val message = when (event.kind) {
                 TacticalKind.ANTI_RECOIL -> if (event.enabled) {
@@ -200,6 +211,7 @@ class OverlayService : LifecycleService() {
                 val isDifferent = currentProfile?.id != profile.id
                 currentProfile = profile
                 engine.setProfile(profile)
+                GamepadInterceptBridge.startIntercept(profile.packageName)
                 if (isDifferent) {
                     updateNotification()
                 }
@@ -310,6 +322,7 @@ class OverlayService : LifecycleService() {
         currentProfile?.let { prof ->
             AppLog.i("Service", "engine started with profile '${prof.name}' (${prof.packageName})")
             engine.setProfile(prof)
+            GamepadInterceptBridge.startIntercept(prof.packageName)
             engine.start()
         }
 
@@ -611,6 +624,7 @@ class OverlayService : LifecycleService() {
             editorView = newEditor
             newEditor.requestFocus()
             engine.setInjectionSuspended(true)
+            GamepadInterceptBridge.setEditorSuspended(true)
         } catch (e: Exception) {
             // En cas d'échec d'ajout de la fenêtre, restaurer la poignée pour ne pas laisser l'UI verrouillée
             edgeHandleView?.visibility = View.VISIBLE
@@ -676,6 +690,7 @@ class OverlayService : LifecycleService() {
 
     private fun closeHudEditor() {
         engine.setInjectionSuspended(false)
+        GamepadInterceptBridge.setEditorSuspended(false)
         screenshotLoadJob?.cancel()
         screenshotLoadJob = null
         editorView?.let {
@@ -707,6 +722,7 @@ class OverlayService : LifecycleService() {
             val nextProfile = allProfiles[nextIndex]
             currentProfile = nextProfile
             engine.setProfile(nextProfile)
+            GamepadInterceptBridge.startIntercept(nextProfile.packageName)
             hapticManager.playProfileSwitchHaptic()
             showHotSwitchToast(nextProfile.name)
             updateNotification()
@@ -747,6 +763,7 @@ class OverlayService : LifecycleService() {
             unregisterReceiver(bluetoothDisconnectReceiver)
         } catch (_: Exception) {}
         engine.stop()
+        GamepadInterceptBridge.stopIntercept()
         hapticManager.destroy()
 
         screenshotLoadJob?.cancel()
@@ -785,6 +802,7 @@ class OverlayService : LifecycleService() {
         if (mantisMapperView != null) return
         updateScreenMetrics()
         engine.setInjectionSuspended(true)
+        GamepadInterceptBridge.setEditorSuspended(true)
         edgeHandleView?.visibility = View.GONE
 
         val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -840,11 +858,13 @@ class OverlayService : LifecycleService() {
         } catch (_: Exception) {
             edgeHandleView?.visibility = View.VISIBLE
             engine.setInjectionSuspended(false)
+            GamepadInterceptBridge.setEditorSuspended(false)
         }
     }
 
     private fun closeMantisMapper() {
         engine.setInjectionSuspended(false)
+        GamepadInterceptBridge.setEditorSuspended(false)
         safeRemoveView(mantisMapperView)
         mantisMapperView = null
         edgeHandleView?.visibility = View.VISIBLE

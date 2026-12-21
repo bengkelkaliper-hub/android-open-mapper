@@ -484,4 +484,5 @@
     <string name="moba_section_desc">Buttons with the Aim role (set in the HUD editor): hold to press the game aim joystick, move the right stick to aim, release to fire.</string>
     <string name="moba_aim_radius_label">Aim range (drag distance)</string>
     <string name="moba_aim_deadzone_label">Right stick deadzone</string>
+    <string name="accessibility_gamepad_intercept_desc">Blocks gamepad B and D-Pad keys from triggering Android Back or UI focus while mapping is active.</string>
 </resources>

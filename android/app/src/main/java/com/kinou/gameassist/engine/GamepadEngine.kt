@@ -165,6 +165,7 @@ class GamepadEngine(
     var onHotSwitchProfile: ((forward: Boolean) -> Unit)? = null
     var onTacticalToggle: ((event: TacticalEvent) -> Unit)? = null
     var onLayerSwitched: ((layerName: String) -> Unit)? = null
+    var onExclusiveGrabResult: ((ok: Boolean, detail: String) -> Unit)? = null
     @Volatile private var isSelectHeld = false
 
     // Mode curseur (L3+R3) : le stick déplace un curseur, A tape à sa position, B quitte,
@@ -215,6 +216,9 @@ class GamepadEngine(
             pendingLayerId = layerId
             pendingLayerAtNanos = System.nanoTime() + delayMs.coerceAtLeast(0L) * 1_000_000L
             pendingLayerTriggerKey = triggerKey
+        }
+        linuxReader.onExclusiveGrabResult = { _, ok, msg ->
+            onExclusiveGrabResult?.invoke(ok, msg)
         }
     }
 
@@ -361,11 +365,18 @@ class GamepadEngine(
      * editor changes can't leave the controller hidden in the editor.
      */
     private fun applyExclusiveInput() {
+        val apk = if (exclusiveWanted(exclusiveSetting, isInjectionSuspended)) context.applicationInfo.sourceDir else null
+        if (!isRunning) {
+            synchronized(exclusiveLock) {
+                linuxReader.exclusiveApkPath = apk
+            }
+            return
+        }
         scope.launch(Dispatchers.IO) {
             synchronized(exclusiveLock) {
-                val apk = if (exclusiveWanted(exclusiveSetting, isInjectionSuspended)) context.applicationInfo.sourceDir else null
-                if (linuxReader.exclusiveApkPath == apk) return@synchronized
-                linuxReader.exclusiveApkPath = apk
+                val latestApk = if (exclusiveWanted(exclusiveSetting, isInjectionSuspended)) context.applicationInfo.sourceDir else null
+                if (linuxReader.exclusiveApkPath == latestApk) return@synchronized
+                linuxReader.exclusiveApkPath = latestApk
                 if (isRunning) linuxReader.restart()
             }
         }

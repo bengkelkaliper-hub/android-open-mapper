@@ -570,6 +570,9 @@ class LinuxInputReader(
     /** Non-null: read the controllers exclusively (hidden from the game) with this APK's reader. */
     @Volatile var exclusiveApkPath: String? = null
 
+    /** Notifies listeners whether `EVIOCGRAB` succeeded or failed on a controller node. */
+    @Volatile var onExclusiveGrabResult: ((node: String, ok: Boolean, message: String) -> Unit)? = null
+
     /** Bumped by [stop]: node readers started before it know they are stale. */
     @Volatile private var generation = 0
 
@@ -580,7 +583,13 @@ class LinuxInputReader(
     private fun logReaderMessages(proc: Process, node: String) {
         Thread({
             runCatching {
-                proc.errorStream.bufferedReader().forEachLine { AppLog.i(TAG, "exclusive $node: $it") }
+                proc.errorStream.bufferedReader().forEachLine {
+                    AppLog.i(TAG, "exclusive $node: $it")
+                    when {
+                        it.contains("EVIOCGRAB ok") -> onExclusiveGrabResult?.invoke(node, true, it)
+                        it.contains("EVIOCGRAB failed") -> onExclusiveGrabResult?.invoke(node, false, it)
+                    }
+                }
             }
         }, "ExclusiveReaderLog").apply { isDaemon = true }.start()
     }

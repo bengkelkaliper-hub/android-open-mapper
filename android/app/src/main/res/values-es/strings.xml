@@ -484,4 +484,5 @@
     <string name="moba_section_desc">Botones con el rol Apuntar (se define en el editor HUD): mantén para pulsar el joystick de apuntado del juego, mueve el stick derecho para apuntar y suelta para disparar.</string>
     <string name="moba_aim_radius_label">Alcance de apuntado (distancia de arrastre)</string>
     <string name="moba_aim_deadzone_label">Zona muerta del stick derecho</string>
+    <string name="accessibility_gamepad_intercept_desc">Evita que los botones B y D-Pad del mando activen Atrás o el foco del sistema mientras el mapeo está activo.</string>
 </resources>

@@ -55,6 +55,7 @@ class MantisMapperOverlayView(
     private val btnSensIncRect = RectF()
     private val btnLayerRect = RectF()
     private val btnAiRect = RectF()
+    private val btnExclusiveRect = RectF()
     private val btnSaveRect = RectF()
     private val btnCloseRect = RectF()
 
@@ -390,13 +391,22 @@ class MantisMapperOverlayView(
             CameraMode.JOYSTICK -> "Joy"
             CameraMode.SWIPE -> "Swp"
         }
-        place(58f, btnCamModeRect, "$modeLabel", 0xFFFFAA00.toInt())
-        place(34f, btnSensDecRect, "◀", 0xFFFFAA00.toInt())
-        place(34f, btnSensIncRect, "▶", 0xFFFFAA00.toInt())
+        place(52f, btnCamModeRect, "$modeLabel", 0xFFFFAA00.toInt())
+        place(32f, btnSensDecRect, "◀", 0xFFFFAA00.toInt())
+        place(32f, btnSensIncRect, "▶", 0xFFFFAA00.toInt())
 
         val layerName = profile.layers.getOrNull(activeLayerIndex)?.name ?: "On-Foot"
-        place(84f, btnLayerRect, "$layerName ⇄", 0xFFBB86FC.toInt())
-        place(54f, btnAiRect, "⚡ AI", 0xFFFFD54F.toInt())
+        place(76f, btnLayerRect, "$layerName ⇄", 0xFFBB86FC.toInt())
+        place(52f, btnAiRect, "⚡ AI", 0xFFFFD54F.toInt())
+
+        val isExcl = profile.settings.exclusiveController
+        place(
+            66f,
+            btnExclusiveRect,
+            if (isExcl) "🔒 Blok" else "🔓 Bocor",
+            if (isExcl) 0xFF00FF66.toInt() else 0xFFFF3366.toInt(),
+            activeFill = isExcl
+        )
 
         // Right-aligned Save & Close
         val closeW = 38f * density
@@ -476,11 +486,18 @@ class MantisMapperOverlayView(
                             flushLayer()
                             onRunAiScan(currentRecordingLayer(), profile.deepCopy())
                         }
+                        btnExclusiveRect.contains(tx, ty) -> {
+                            profile.settings.exclusiveController = !profile.settings.exclusiveController
+                            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            invalidate()
+                        }
                         btnSaveRect.contains(tx, ty) -> {
+                            clampCameraRect(profile.camera)
                             if (profile.layers.isNotEmpty()) {
                                 flushLayer()
                                 val defIdx = profile.layers.indexOfFirst { it.id == profile.defaultLayerId }.coerceAtLeast(0)
                                 val defL = profile.layers[defIdx]
+                                clampCameraRect(defL.camera)
                                 profile.joystick = defL.joystick.copy()
                                 profile.camera = defL.camera.copy()
                                 profile.buttons = defL.buttons.map { it.copy() }.toMutableList()
@@ -694,5 +711,12 @@ class MantisMapperOverlayView(
         KeyEvent.KEYCODE_DPAD_LEFT -> "DPAD_LEFT"
         KeyEvent.KEYCODE_DPAD_RIGHT -> "DPAD_RIGHT"
         else -> null
+    }
+
+    private fun clampCameraRect(cam: CameraConfig) {
+        cam.rectX1 = cam.rectX1.coerceIn(0.02f, 0.90f)
+        cam.rectY1 = cam.rectY1.coerceIn(0.02f, 0.90f)
+        cam.rectX2 = cam.rectX2.coerceIn((cam.rectX1 + 0.08f).coerceAtMost(0.98f), 0.98f)
+        cam.rectY2 = cam.rectY2.coerceIn((cam.rectY1 + 0.08f).coerceAtMost(0.98f), 0.98f)
     }
 }

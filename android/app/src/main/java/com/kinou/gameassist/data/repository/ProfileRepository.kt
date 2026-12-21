@@ -553,6 +553,14 @@ class ProfileRepository internal constructor(context: Context) {
             buttons = if (layout == StarterLayout.EMPTY) mutableListOf()
                       else base.buttons.map { it.copy(id = "btn_${UUID.randomUUID().toString().take(8)}") }.toMutableList()
         )
+        if (layout == StarterLayout.EMPTY) {
+            newProf.settings.exclusiveController = true
+            newProf.joystick.raaKeepAlive = false
+            newProf.camera.mode = CameraMode.AIM
+            newProf.camera.sensitivityX = 0.90f
+            newProf.camera.sensitivityY = 0.70f
+            newProf.camera.smoothing = 0.18f
+        }
         saveProfile(newProf)
         return newProf
     }
