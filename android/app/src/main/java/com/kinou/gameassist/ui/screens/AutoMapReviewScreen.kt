@@ -295,6 +295,8 @@ fun AutoMapReviewScreen(
 
                                 scope.launch {
                                     try {
+                                        val footFile = onFootGalleryFile
+                                        val driveFile = drivingGalleryFile
                                         val refForDims = footFile ?: driveFile
                                         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                                         if (refForDims != null) BitmapFactory.decodeFile(refForDims.absolutePath, opts)
