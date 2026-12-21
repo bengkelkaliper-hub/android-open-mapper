@@ -13,7 +13,14 @@ class GamepadKeyInterceptService : AccessibilityService() {
     private var foregroundPackage: String? = null
 
     private val ignoredTransientPackages: Set<String> by lazy {
-        setOf("com.android.systemui", packageName)
+        setOf(
+            "com.android.systemui",
+            "android",
+            "com.miui.securitycenter",
+            "com.xiaomi.joyose",
+            "com.google.android.gms",
+            packageName
+        )
     }
 
     override fun onServiceConnected() {

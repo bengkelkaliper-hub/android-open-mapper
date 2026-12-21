@@ -344,15 +344,46 @@ fun ProfileEditScreen(
                             )
                         }
 
-                        StickSwitch(
-                            title = "Aim saat menembak (geser tombol R2)",
-                            description = "Saat menahan tombol tembak (R2), analog kanan menggeser jari tombol tembak itu sendiri. Wajib ON untuk Payback 3 / PUBG / Free Fire.",
-                            checked = dragFireToAim,
-                            onCheckedChange = {
-                                dragFireToAim = it
-                                profile.camera.dragFireToAim = it
-                                onSave()
+                        Text("Mode Tembak R2 + Aim Analog Kanan", color = TextSecondary, fontSize = 13.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                false to "Normal (2 Jari)",
+                                true to "Geser R2 (Aim)"
+                            ).forEach { (dragMode, title) ->
+                                val active = dragFireToAim == dragMode
+                                Button(
+                                    onClick = {
+                                        dragFireToAim = dragMode
+                                        profile.camera.dragFireToAim = dragMode
+                                        onSave()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (active) NeonCyan else DarkCardBorder
+                                    ),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        title,
+                                        color = if (active) DarkBackground else TextPrimary,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                        fontSize = 11.sp
+                                    )
+                                }
                             }
+                        }
+                        Text(
+                            text = if (dragFireToAim) {
+                                "Geser R2: Saat R2 ditahan, analog kanan menggeser jari tombol tembak R2 itu sendiri (cocok untuk Payback 3 / PUBG / Free Fire)."
+                            } else {
+                                "Normal: R2 diam di tombol tembak dan analog kanan memakai jari kamera terpisah (seperti sebelumnya)."
+                            },
+                            color = if (dragFireToAim) NeonGreen else TextSecondary,
+                            fontSize = 11.sp
                         )
 
                         HorizontalDivider(color = DarkCardBorder.copy(alpha = 0.5f), thickness = 1.dp)

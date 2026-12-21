@@ -427,6 +427,19 @@ class LinuxInputReaderTest {
     }
 
     @Test
+    fun testParseGamepadNodeInfo_SkipsMediaOnlyConsumerControlNode() {
+        val block = """
+            add device 1: /dev/input/event7
+              name:     "GameSir-X5 Lite Consumer Control"
+              events:
+                KEY (0001): 0072  0073  0074
+                MSC (0004): 0004
+        """.trimIndent()
+
+        assertNull(LinuxInputReader.parseGamepadNodeInfo(block))
+    }
+
+    @Test
     fun testAxisRouting_PlayStationHidDriverPutsRightStickOnRxRy() {
         val hid = ControllerLayoutType.PLAYSTATION_HID_DRIVER
         assertEquals(AxisTarget.RIGHT_X, LinuxInputReader.axisTarget(hid, 0x0003))

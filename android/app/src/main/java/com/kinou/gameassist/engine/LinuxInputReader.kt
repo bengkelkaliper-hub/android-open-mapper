@@ -440,6 +440,10 @@ class LinuxInputReader(
             val devName = nameMatch?.groupValues?.get(1)?.trim() ?: "Gamepad"
 
             val absCodes = parseAbsCodes(block)
+            val hasGamepadKeys = block.contains("0130") || block.contains("BTN_GAMEPAD", ignoreCase = true) || block.contains("BTN_SOUTH", ignoreCase = true)
+            if (devName.contains("consumer control", ignoreCase = true) && absCodes.isEmpty() && !hasGamepadKeys) {
+                return null
+            }
             val hasAbsGasOrBrake = ABS_GAS in absCodes || ABS_BRAKE in absCodes ||
                                    block.contains("ABS_GAS", ignoreCase = true) ||
                                    block.contains("ABS_BRAKE", ignoreCase = true)
@@ -636,11 +640,13 @@ class LinuxInputReader(
                         val child = launch(Dispatchers.IO) {
                             val myJob = coroutineContext[Job]
                             var apk = exclusiveApkPath
+                            var exclusiveRetriesRemaining = 1
                             try {
                                 while (true) {
                                     // A failed spawn means the Shizuku bridge itself is down: `cat`
                                     // goes through the same bridge, so falling back wouldn't help.
                                     // The next hotplug/reconnect restarts the reader instead.
+                                    val startMs = System.currentTimeMillis()
                                     val proc = spawnShizukuProcess(nodeReadCommand(nodeInfo.nodePath, apk)) ?: return@launch
                                     val inStream = proc.inputStream
                                     synchronized(processLock) {
@@ -663,6 +669,12 @@ class LinuxInputReader(
                                         closeProcessQuietly(proc, inStream)
                                     }
                                     if (shouldFallBackToCat(apk != null, isRunning && gen == generation)) {
+                                        if (exclusiveRetriesRemaining > 0 && (System.currentTimeMillis() - startMs) >= 2000L) {
+                                            exclusiveRetriesRemaining--
+                                            AppLog.w(TAG, "exclusive reader for ${nodeInfo.nodePath} ended after running, retrying EVIOCGRAB")
+                                            delay(300L)
+                                            continue
+                                        }
                                         AppLog.w(TAG, "exclusive reader for ${nodeInfo.nodePath} ended, reading it normally")
                                         apk = null
                                         continue

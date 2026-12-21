@@ -59,8 +59,9 @@ class MantisMapperOverlayView(
     private val btnSaveRect = RectF()
     private val btnCloseRect = RectF()
 
-    // Bottom quick chip for selected button (HOLD/TAP)
+    // Bottom quick chip for selected button (HOLD/TAP) & R2 Fire Aim mode
     private val btnModeToggleRect = RectF()
+    private val btnFireAimToggleRect = RectF()
 
     private val barBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xE80A0E16.toInt()
@@ -323,6 +324,8 @@ class MantisMapperOverlayView(
 
         // 5. Place Mode Banner or Selected Button Hint
         if (isPlacingButton) {
+            btnModeToggleRect.setEmpty()
+            btnFireAimToggleRect.setEmpty()
             val bw = 310f * density
             val bh = 30f * density
             val br = RectF((w - bw) * 0.5f, 54f * density, (w + bw) * 0.5f, 54f * density + bh)
@@ -332,17 +335,43 @@ class MantisMapperOverlayView(
         } else {
             val selBtn = selectedItem as? ButtonConfig
             if (selBtn != null) {
-                val bw = 290f * density
+                val isFireOrR2 = selBtn.gamepadButton == "BUTTON_R2" ||
+                    selBtn.gamepadButton == "TRIGGER_R2" ||
+                    selBtn.role == ButtonRole.FIRE
                 val bh = 32f * density
                 val top = h - bh - 14f * density
-                btnModeToggleRect.set((w - bw) * 0.5f, top, (w + bw) * 0.5f, top + bh)
-                drawPill(
-                    canvas, btnModeToggleRect,
-                    "${selBtn.gamepadButton.replace("BUTTON_", "")} · Mode: ${selBtn.mode.name} (Tekan tombol stik / tap)",
-                    0xFF00F0FF.toInt()
-                )
+                if (isFireOrR2) {
+                    val w1 = 205f * density
+                    val w2 = 150f * density
+                    val gap = 8f * density
+                    val startX = (w - (w1 + gap + w2)) * 0.5f
+                    btnModeToggleRect.set(startX, top, startX + w1, top + bh)
+                    btnFireAimToggleRect.set(startX + w1 + gap, top, startX + w1 + gap + w2, top + bh)
+                    drawPill(
+                        canvas, btnModeToggleRect,
+                        "${selBtn.gamepadButton.replace("BUTTON_", "")} · Mode: ${selBtn.mode.name}",
+                        0xFF00F0FF.toInt()
+                    )
+                    val isDrag = profile.camera.dragFireToAim
+                    drawPill(
+                        canvas, btnFireAimToggleRect,
+                        if (isDrag) "🎯 R2: Geser Aim" else "🎯 R2: Normal",
+                        if (isDrag) 0xFF00FF66.toInt() else 0xFFFFAA00.toInt(),
+                        filled = isDrag
+                    )
+                } else {
+                    btnFireAimToggleRect.setEmpty()
+                    val bw = 290f * density
+                    btnModeToggleRect.set((w - bw) * 0.5f, top, (w + bw) * 0.5f, top + bh)
+                    drawPill(
+                        canvas, btnModeToggleRect,
+                        "${selBtn.gamepadButton.replace("BUTTON_", "")} · Mode: ${selBtn.mode.name} (Tekan tombol stik / tap)",
+                        0xFF00F0FF.toInt()
+                    )
+                }
             } else {
                 btnModeToggleRect.setEmpty()
+                btnFireAimToggleRect.setEmpty()
             }
         }
     }
@@ -533,7 +562,7 @@ class MantisMapperOverlayView(
                     return true
                 }
 
-                // 3. Bottom mode toggle chip
+                // 3. Bottom mode toggle chips
                 if (btnModeToggleRect.contains(tx, ty)) {
                     val selBtn = selectedItem as? ButtonConfig
                     if (selBtn != null) {
@@ -542,6 +571,12 @@ class MantisMapperOverlayView(
                         invalidate()
                         return true
                     }
+                }
+                if (btnFireAimToggleRect.contains(tx, ty)) {
+                    profile.camera.dragFireToAim = !profile.camera.dragFireToAim
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    invalidate()
+                    return true
                 }
 
                 // 4. Hit-test buttons
